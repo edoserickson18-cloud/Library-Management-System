@@ -1,0 +1,38 @@
+SMARTLIB — PRIMARY-KEY NAME FIX
+
+NGANONG NAAY "Unknown column 'id' in 'SELECT'"?
+Ang Java query nangita sa karaang column nga id. Sa imong MySQL, gi-rename na nimo kini, pananglitan users.id -> users.users_id. Kinahanglan magkatakdo ang query ug database column names.
+Ang pag-rename sa column dili pasabot nga nausab ang ID values sa saved records.
+
+UNSAON PAGGAMIT — EXISTING DATABASE NIMO
+1. Close ang running SmartLib window. Extract kini nga ZIP sa bag-ong folder.
+2. Sa extracted SmartLib-Automatic-Fine folder, gamita ang imong existing working smartlib.properties. Parehas gihapon nga database ang db.url (pananglitan smartlib_connected). I-copy ang imong current config kon lahi ang MySQL port/user/password.
+3. Sa NetBeans, close ang old project (right-click > Close). Dayon File > Open Project > pilia ang extracted SmartLib-Automatic-Fine folder nga adunay build.xml.
+4. Right-click ang project > Clean and Build. Dayon right-click kining bag-ong project > Run.
+5. Sign in gamit ang imong existing account ug password.
+
+WALAY SQL IMPORT NGA KINAHANGLAN PARA ANI NGA FIX.
+Ayaw i-delete ang imong database o existing records. Ayaw i-re-import ang setup/upgrade SQL para lang ani nga error: ang existing database nga gi-rename nimo mao gihapon ang gamiton.
+
+UNSAY GIAYO?
+- Ang project mobasa sa actual single-column PRIMARY KEY sa matag SmartLib table pinaagi sa JDBC metadata.
+- Pwede ang karaang id, ang bag-ong names sa imong ERD, o ang combination nila.
+- SELECT results gigamit gihapon ang stable internal label id aron sakto gihapon ang login, table selection ug saved record references.
+- Queries updated sa login/accounts, catalog/details, requests/releases, circulation/inspection/fines, payments/receipts ug reports.
+- Registration ug bag-ong inserts mogamit gihapon sa auto-generated key gikan sa MySQL.
+- Walay automatic ALTER TABLE, rename, setup import o data migration sa application.
+
+IMPORTANTENG SCOPE
+Primary-key COLUMN names ra imong gi-ilisan, sumala sa imong reply. Ang table names ug FOREIGN-KEY column names kinahanglan mao gihapon kini:
+Tables: users, books, loans, fines, borrow_requests, fine_payments, book_locations, filing_cabinets.
+Pananglitan: ang loans.user_id ug borrow_requests.user_id nagpabilin nga user_id bisan users.users_id na ang parent primary key.
+Ang existing PK kinahanglan PRIMARY KEY gihapon, single column, ug magpabilin ang numeric type ug AUTO_INCREMENT. Ang foreign-key relationships ug saved ID values magpabilin.
+
+OPTIONAL CHECK SA NETBEANS
+Sa Source Packages, right-click TestConnection.java > Run File.
+Ang output mopakita sa database name ug actual primary-key column sa matag table. Walay password nga i-print.
+Kung ang error mosulti og laing missing column/table, i-check kana nga ngalan sa phpMyAdmin > Structure. Dili covered sa PK-only fix ang gi-rename nga non-PK/FK columns o tables.
+
+SA MGA SQL FILES UG DAANG TESTS
+Ang database/setup-smartlib-connected.sql ug older upgrade/demo scripts sa project para sa original id-based schema/fresh compatible setup. Wala sila gi-convert ngadto sa imong renamed existing schema. Dili sila kinahanglan i-run niini nga update.
+Ang legacy test fixtures adunay original id assumptions; ang test/PrimaryKeyNamesIntegrationTest.java kay schema-aware ug gitestingan sa isolated databases nga original, tanan renamed, ug mixed PK names.

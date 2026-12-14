@@ -1,0 +1,43 @@
+SMARTLIB OPERATOR VIEW DETAILS — VERIFIED 26 NOVEMBER 2026
+
+PASS current Ant clean jar build; dist/SmartLib.jar rebuilt from current source.
+PASS strict Java 8 API compilation; Java 8 bytecode.
+PASS OperatorBookDetailsTest: 27 repository checks for librarian/staff reads,
+     stock math, selected-title history, unchanged edit API, missing/archived
+     titles, and denial for nonoperators/inactive accounts/changed roles.
+PASS OperatorBookDetailsGuiTest: 28 actual GUI checks across librarian and staff:
+     four-column table, hidden-field searches, correct selected ID after sorting,
+     fresh data, read-only records, multi-copy log, double-click and stale-login closure.
+PASS RepositoryIntegrationTest: 44 repository/session checks.
+PASS OperatorRepositoryIntegrationTest: 100 checks, including quantity release,
+     stock/transaction concurrency, librarian-only fines and staff payments.
+PASS OperatorListenerTest: 13 forms, 155 controls match designer metadata,
+     145 buttons each have exactly one direct handler.
+PASS RequestQuantityIntegrationTest: 37 end-to-end quantity/approval checks.
+PASS BorrowerBookDetailsTest: 18 own-history/details/privacy checks.
+PASS BorrowRequestQuantityGuiTest: 14 student/faculty quantity GUI checks.
+PASS BorrowerBookDetailsGuiTest: 26 GUI checks preserving own-only borrower history.
+PASS GuiSmokeTest: 84 assertions across all ten borrower screens.
+PASS OperatorGuiTest: 213 assertions across 13 operator screens, including existing
+     book add/edit/issue/archive, staff location assignment, and fines/payments.
+PASS GuiAccountTest: 30 profile/password checks across both borrower roles.
+PASS independent read review of the new APIs, model projections, action indexes,
+     NetBeans form metadata, and session/owner closure; no critical bug found.
+
+The selected-book operator log includes student/faculty borrower name and role,
+quantity, dates, condition and status, under the existing circulation read access.
+Student/faculty views remain restricted to the signed-in borrower's own history.
+No writes or new database columns were added by this details feature.
+
+Tests used synthetic fixtures on isolated task-owned MariaDB schemas on local
+port 33306 with explicit test configuration; no user's database was contacted.
+Environment: Linux/Xvfb, OpenJDK21, bundled Connector/J8.0.33 and AbsoluteLayout.
+API/bytecode compatibility passed; native Windows/NetBeans/JDK8 and Oracle MySQL
+server execution were not performed for this report. Compiler/font-cache warnings
+were nonfatal. Raw logs and screenshots are under verification/operator-details-update/.
+
+Previous instructor and requested-quantity features were carried forward because
+the new ZIP contained older source. Uploaded connection settings and NetBeans name
+were retained. If the earlier quantity SQL upgrade has not been applied, import
+its included script as described in START-HERE.txt. A further schema change is
+not needed for operator View Details.

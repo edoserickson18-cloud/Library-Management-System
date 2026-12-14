@@ -1,0 +1,209 @@
+SMARTLIB — STAFF INSPECTION AND LIBRARIAN PAYMENT CODE
+
+These changes are ALREADY installed in the updated project. Do not paste duplicate
+methods. Open each Java file under Source Packages > default package in NetBeans.
+Keep its matching .form file so Design view retains the new button and handler.
+
+NEW BUTTONS
+1. Staff Circulation: inspectStaff1, caption "Inspect / return selected".
+   Its actionPerformed body calls inspectSelectedLoan().
+2. Librarian FinesPayments: recordPayment1, caption "Record payment".
+   Its actionPerformed body calls recordSelectedPayment().
+
+BEHAVIOR
+Staff choose Good, Damaged or Lost and confirm Return selected loan. This records
+the whole loan quantity, its return condition/time and the operator ID. Close
+cancels; previously returned loans open read-only. Good restores availability;
+Damaged/Lost keeps those copies out of available stock. Fine assessment is a
+separate librarian action; selecting a condition does not automatically add a fine.
+
+Librarians choose a fine and enter a positive payment within its remaining balance.
+Partial and final payments save a ledger entry, actual operator ID and receipt ID.
+Cancel saves nothing. Both existing librarian returns and staff payments remain.
+
+DATABASE PERMISSIONS
+returnLoan and recordPayment use write(actor, null, ...). Here null allows either
+active library operator role: requireActor still rejects borrowers, missing,
+inactive or forged identities using the live users record. assessFine still uses
+LIBRARIAN. The write helper retains transactions and row locks. No schema change.
+
+The excerpts below are copied directly from the installed source. Supporting
+fields/imports/helpers remain in the complete .java files and per-component guides.
+
+==============================================================================
+src/CirculationStaffDashboard.java
+==============================================================================
+
+    private void inspectStaff1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_inspectStaff1ActionPerformed
+        inspectSelectedLoan();
+    }//GEN-LAST:event_inspectStaff1ActionPerformed
+
+    private void inspectSelectedLoan() {
+        if (!canAct()) { return; }
+        int row = selectedModelRow("Select a loan to inspect.");
+        if (row < 0) { return; }
+        final Object[] loan = selectedLoan(row);
+        final long loanId = ((Number) loan[0]).longValue();
+        final SessionUser actor = session;
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Item ID", new JLabel(text(loan[0])));
+        addField(fields, "Record ID", new JLabel(text(loan[1])));
+        addField(fields, "Book", new JLabel(text(loan[2])));
+        addField(fields, "Borrower", new JLabel(text(loan[3])));
+        addField(fields, "Quantity", new JLabel(text(loan[4])));
+        addField(fields, "Borrowed", new JLabel(text(loan[5])));
+        addField(fields, "Due", new JLabel(text(loan[6])));
+        addField(fields, "Returned", new JLabel(text(loan[7])));
+        addField(fields, "Condition", new JLabel(text(loan[8])));
+        addField(fields, "Status", new JLabel(text(loan[9])));
+        if (loan[7] != null) {
+            JOptionPane.showMessageDialog(this, fields, "Inspect loan", JOptionPane.PLAIN_MESSAGE);
+            return;
+        }
+        JComboBox<String> condition = new JComboBox<String>(new String[] {"Good", "Damaged", "Lost"});
+        condition.setName("returnCondition");
+        addField(fields, "Return condition", condition);
+        Object[] choices = {"Return selected loan", "Close"};
+        int selected = JOptionPane.showOptionDialog(this, fields, "Inspect loan", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, choices, choices[1]);
+        // A modal dialog runs a nested event loop: reject a replaced login before writing.
+        if (selected != 0 || !canAct() || !AppSession.isCurrent(actor)) { return; }
+        final String returnedCondition = (String) condition.getSelectedItem();
+        runTask(() -> { repository.returnLoan(actor, loanId, returnedCondition); return null; }, ignored -> {
+            JOptionPane.showMessageDialog(this, "Loan returned.");
+            loadData();
+        });
+    }
+
+==============================================================================
+src/FinesPayments.java
+==============================================================================
+
+    private void recordPayment1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_recordPayment1ActionPerformed
+        recordSelectedPayment();
+    }//GEN-LAST:event_recordPayment1ActionPerformed
+
+    private void recordSelectedPayment() {
+        if (!canAct()) { return; }
+        final long fineId = selectedId("Select a fine to record a payment.");
+        if (fineId < 0) { return; }
+        Object[] fine = selectedRow();
+        final BigDecimal balance = new BigDecimal(text(fine[9]));
+        if (balance.signum() <= 0) {
+            JOptionPane.showMessageDialog(this, "This fine has no remaining balance.");
+            return;
+        }
+        JTextField amount = new JTextField("", 24);
+        amount.setName("paymentAmount");
+        JTextField reference = new JTextField("", 24);
+        reference.setName("reference");
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Fine ID", new JLabel(Long.toString(fineId)));
+        addField(fields, "Borrower", new JLabel(text(fine[3])));
+        addField(fields, "Book", new JLabel(text(fine[2])));
+        addField(fields, "Remaining balance", new JLabel(balance.toPlainString()));
+        addField(fields, "Amount received", amount);
+        addField(fields, "Reference (optional)", reference);
+        while (canAct()) {
+            if (JOptionPane.showConfirmDialog(this, fields, "Record payment",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) { return; }
+            if (!canAct()) { return; }
+            final BigDecimal received;
+            try {
+                received = new BigDecimal(amount.getText().trim()).setScale(2, RoundingMode.UNNECESSARY);
+                if (received.signum() <= 0 || received.compareTo(balance) > 0) {
+                    throw new IllegalArgumentException();
+                }
+            } catch (IllegalArgumentException | ArithmeticException exception) {
+                JOptionPane.showMessageDialog(this,
+                        "Enter a positive amount with at most two decimal places, no greater than the remaining balance.");
+                continue;
+            }
+            final String enteredReference = reference.getText().trim();
+            if (enteredReference.length() > 120) {
+                JOptionPane.showMessageDialog(this, "Reference cannot exceed 120 characters.");
+                continue;
+            }
+            runTask(actor -> repository.recordPayment(actor, fineId, received, enteredReference), receipt -> {
+                JOptionPane.showMessageDialog(this, "Payment recorded. Receipt ID: " + receipt);
+                loadFines();
+            });
+            return;
+        }
+    }
+
+==============================================================================
+src/OperatorRepository.java
+==============================================================================
+
+    public void returnLoan(SessionUser actor, long loanId, String condition) throws SQLException {
+        final String returnedCondition = required(condition, 120, "Return condition");
+        if (!Arrays.asList("Good", "Damaged", "Lost").contains(returnedCondition)) {
+            throw problem("Choose Good, Damaged, or Lost as the return condition.");
+        }
+        write(actor, null, connection -> {
+            Object[] reference = first(query(connection, "SELECT book_id FROM loans WHERE id=?", loanId));
+            if (reference == null) throw problem("The selected loan no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            Object[] loan = first(query(connection,
+                    "SELECT book_id,quantity,returned_at FROM loans WHERE id=? FOR UPDATE", loanId));
+            if (loan == null || ((Number) loan[0]).longValue() != bookId) throw problem("The loan changed. Refresh the loans list.");
+            if (loan[2] != null) throw problem("This loan has already been returned.");
+            int quantity = ((Number) loan[1]).intValue();
+            long outstanding = borrowed(connection, bookId);
+            long unavailable = book.unavailable + ("Good".equals(returnedCondition) ? 0L : quantity);
+            if (unavailable + outstanding - quantity > book.total || unavailable > book.total) {
+                throw problem("The book's inventory is inconsistent. Correct its stock before recording this return.");
+            }
+            update(connection, "UPDATE loans SET returned_at=CURRENT_TIMESTAMP,returned_by=?,book_condition=? "
+                    + "WHERE id=? AND returned_at IS NULL", actor.getId(), returnedCondition, loanId);
+            if (!"Good".equals(returnedCondition)) {
+                update(connection, "UPDATE books SET unavailable_copies=? WHERE id=?", unavailable, bookId);
+            }
+            return null;
+        });
+    }
+
+    public long recordPayment(SessionUser actor, long fineId, BigDecimal amount, String reference) throws SQLException {
+        final BigDecimal value = money(amount);
+        final String paymentReference = optional(reference, 120, "Payment reference");
+        return write(actor, null, connection -> {
+            Object[] fine = first(query(connection, "SELECT amount,paid_amount FROM fines WHERE id=? FOR UPDATE", fineId));
+            if (fine == null) throw problem("The selected fine no longer exists.");
+            BigDecimal total = (BigDecimal) fine[0];
+            BigDecimal paid = (BigDecimal) fine[1];
+            BigDecimal remaining = total.subtract(paid);
+            if (value.compareTo(remaining) > 0) throw problem("Payment cannot exceed the remaining balance of " + remaining.toPlainString() + ".");
+            long receipt = insert(connection,
+                    "INSERT INTO fine_payments (fine_id,amount,reference,recorded_by) VALUES (?,?,?,?)",
+                    fineId, value, nullable(paymentReference), actor.getId());
+            update(connection, "UPDATE fines SET paid_amount=? WHERE id=?", paid.add(value), fineId);
+            return receipt;
+        });
+    }
+
+    public long assessFine(SessionUser actor, long loanId, String reason, BigDecimal amount) throws SQLException {
+        final String explanation = required(reason, 255, "Fine type/reason");
+        final BigDecimal value = money(amount);
+        return write(actor, LIBRARIAN, connection -> {
+            Object[] loan = first(query(connection,
+                    "SELECT l.id FROM loans l JOIN users u ON u.id=l.user_id "
+                    + "WHERE l.id=? AND u.role IN ('STUDENT','FACULTY')", loanId));
+            if (loan == null) throw problem("Select a valid borrower loan to assess a fine.");
+            return insert(connection, "INSERT INTO fines (loan_id,reason,amount,assessed_by) VALUES (?,?,?,?)",
+                    loanId, explanation, value, actor.getId());
+        });
+    }
+
+    private SessionUser requireActor(Connection connection, SessionUser actor, String role, boolean lock) throws SQLException {
+        if (actor == null) throw problem("Sign in with an active library operator account.");
+        SessionUser actual = readUser(connection, actor.getId(), lock, true);
+        if (actual == null || !operator(actual.getRole()) || !actual.getRole().equals(actor.getRole())) {
+            throw problem("Your account is inactive or its role has changed. Sign in again.");
+        }
+        if (role != null && !role.equals(actual.getRole())) {
+            throw problem("This action requires a " + (LIBRARIAN.equals(role) ? "librarian" : "library staff") + " account.");
+        }
+        return actual;
+    }

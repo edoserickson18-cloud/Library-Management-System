@@ -1,0 +1,49 @@
+HISTORICAL BASELINE: Current combined checks are in OPERATOR-DETAILS-VERIFICATION.txt.
+
+INSTRUCTOR UPDATE — VERIFICATION, 26 NOVEMBER 2026
+
+Source baseline: SmartLib-Clean-Start (4).zip. Production source changes are
+listed in INSTRUCTOR-UPDATE.txt and CODE-CHANGES.txt.
+
+CURRENT COMBINED BUILD AND TESTS
+PASS Ant clean jar; runnable dist/SmartLib.jar rebuilt from all current sources.
+PASS strict Java 8 API/bytecode compilation (javac --release 8).
+PASS RepositoryIntegrationTest: 44 repository/session checks.
+PASS OperatorRepositoryIntegrationTest: 90 checks, including librarian assessment,
+     STAFF assessment denial and existing issue/approval/payment races.
+PASS OperatorListenerTest: 13 forms, 153 designer controls, 143 buttons with one
+     direct handler each; assessment action moved from STAFF q1 to assessFine1.
+PASS GuiSmokeTest: 82 assertions, student/faculty login, all 10 borrower forms,
+     four-column catalogs, searches, sorted requests/cancellation, and sign out.
+PASS OperatorGuiTest: 207 assertions across 13 operator screens, including new
+     librarian fine assessment and existing staff payment recording.
+PASS GuiAccountTest: 30 profile/password assertions across both borrower roles.
+PASS BorrowerBookDetailsTest: 18 repository checks, including own selected-book
+     history, hidden ISBN/category search, stock computation and archived/inactive
+     guards.
+PASS BorrowerBookDetailsGuiTest: 26 GUI checks across student and faculty:
+     correct four-column model, read-only state, fresh selected details after
+     sorting, hidden-field search, own-only logs, requests, and stale-session closure.
+PASS independent code/metadata review: changed form controls match Java fields.
+
+The earlier fine-specific GUI probe also passed 7 checks; its log/screenshots are
+retained as supporting evidence. The current full operator suite independently
+exercises fine creation and permissions.
+
+ENVIRONMENT / LIMITS
+Tests used synthetic fixtures on isolated task-owned MariaDB databases at local
+port 33306, with explicit test environment variables and an Xvfb display. The
+uploaded personal connection settings were not used to connect to a user's server.
+Validation used Linux, OpenJDK 21, bundled Connector/J 8.0.33 and AbsoluteLayout.
+Java 8 API compatibility passed; this is not a native Windows/NetBeans or JDK 8
+runtime test. Font-cache and obsolete source-target warnings were nonfatal.
+
+The existing GuiSmokeTest's outdated expected invalid-login wording was updated
+to the current 'Invalid Credentials.' dialog, alongside the new four-column
+expectations. The checked-in tests now match this current application behavior.
+
+No new database schema is needed. Existing loans/fines/users remain intact.
+Staff can still record payments; only fine assessment moved to librarians.
+The borrow log shows the signed-in user's own loans of the selected book.
+
+Raw logs and synthetic screenshots are in verification/instructor-update/.

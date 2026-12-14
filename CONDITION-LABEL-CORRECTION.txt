@@ -1,0 +1,16 @@
+EARLIER RELEASE REFERENCE — See START-HERE.txt and INSPECTION-COPYRIGHT-CODE.txt for current instructions. This version needs the copyright-year SQL upgrade.
+
+SMARTLIB — CONDITION LABEL CORRECTION
+
+The normal return option is now "Good as New / No Damage". It records the existing
+Good condition, restores returned copies, and creates NO damage charge.
+"Damaged" is a separate option. The existing librarian-entered charge workflow
+continues only for damaged returns. Staff cannot assess a fine.
+
+Both librarian and staff circulation dropdowns and printed condition captions are
+updated. The stored Good/Damaged values, existing fines, historical reasons,
+database schema, connection settings and all earlier features are preserved.
+
+Extract this ZIP into a NEW folder, open it in NetBeans, then Clean and Build > Run.
+No new SQL is required. See CONDITION-LABEL-VERIFICATION.txt for focused checks.
+The other verification files document the earlier full feature baseline.

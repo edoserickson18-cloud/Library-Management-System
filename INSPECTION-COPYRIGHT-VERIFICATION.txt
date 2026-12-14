@@ -1,0 +1,94 @@
+SMARTLIB — CURRENT INSPECTION / COPYRIGHT / SIGN-UP / SHORT PRINT CHECKS
+Verified: 3 December 2026
+
+PASS Ant clean jar; strict Java8 API compilation of application/test sources.
+PASS distribution LOGIN entry point, class version52 and matching form XML.
+
+CURRENT WORKFLOWS AND REGRESSIONS
+BookCopyrightIntegrationTest:
+  BOOK COPYRIGHT PASS: 20 checks.
+LostInspectionChargeTest:
+  LOST INSPECTION CHARGE PASS: 22 checks.
+BookCopyrightGuiTest:
+  BOOK COPYRIGHT GUI PASS: 13 checks.
+InspectionFinePopupGuiTest:
+  INSPECTION FINE POPUP GUI PASS: 25 checks; no printing submitted.
+RegistrationFrameGuiTest:
+  REGISTRATION FRAME GUI PASS: 15 checks.
+LibraryReportGuiTest:
+  LIBRARY REPORT GUI PASS: 31 checks; no physical print job submitted.
+BatchBorrowIntegrationTest:
+  BATCH BORROW PASS: 43 checks.
+DamageChargeIntegrationTest:
+  DAMAGE CHARGE PASS: 17 checks.
+RegistrationIntegrationTest:
+  REGISTRATION PASS: 24 checks.
+BookDetailsLayoutTest:
+  BOOK DETAILS LAYOUT PASS: 54 checks.
+LibraryPrintTest:
+  LIBRARY PRINT PASS: 92 checks; no physical print job submitted.
+LibraryReportsIntegrationTest:
+  LIBRARY REPORTS PASS: 33 integration checks.
+BatchBorrowGuiTest:
+  BATCH BORROW GUI PASS: 19 checks; no physical printing submitted.
+CirculationEnhancementGuiTest:
+  CIRCULATION ENHANCEMENT GUI PASS: 23 checks; no printing submitted.
+OperatorListenerTest:
+  OPERATOR LISTENER PASS: 13 forms; 167 controls agree with designer metadata; 156 buttons each have exactly one direct handler.
+InspectionPaymentPermissionsTest:
+  INSPECTION/PAYMENT PASS: 34 repository checks, including competing returns and mixed-role payments.
+StaffInspectGuiTest:
+  STAFF INSPECT GUI PASS: 18 checks for Good as New / No Damage, and Damaged, quantities, audit, cancellation and stale sessions.
+LibrarianPaymentGuiTest:
+  LIBRARIAN PAYMENT GUI PASS: 17 checks.
+OperatorBookDetailsTest:
+  PASS: 27 operator book-details repository checks
+OperatorBookDetailsGuiTest:
+  PASS: 28 operator book-details GUI checks across librarian and staff
+RepositoryIntegrationTest:
+  PASS: 44 repository/session integration checks
+OperatorRepositoryIntegrationTest:
+  OPERATOR REPOSITORY PASS: 100 checks, including concurrent issue/approval/payments.
+RequestQuantityIntegrationTest:
+  REQUEST QUANTITY PASS: 37 end-to-end repository checks, including competing multi-copy approvals.
+BorrowerBookDetailsTest:
+  PASS: 18 book-details repository checks
+BorrowRequestQuantityGuiTest:
+  PASS: 14 borrower quantity GUI checks across student and faculty
+BorrowerBookDetailsGuiTest:
+  PASS: 26 book-details GUI checks across student and faculty
+GuiSmokeTest:
+  GUI PASS: 84 assertions; both roles, all ten forms, sorted requests/cancellations.
+OperatorGuiTest:
+  OPERATOR GUI PASS: 215 assertions; 13 pages; catalog/issue/return/accounts/requests/locations/fines/payments/filers/profile/password workflows.
+GuiAccountTest:
+  GUI ACCOUNT PASS: 30 assertions; profile saves and password changes for both roles; original profiles/passwords restored.
+
+INCOMING DATABASE UPGRADE
+PASS missing-column reads name the copyright upgrade script.
+PASS incoming schema upgraded from no copyright field.
+PASS existing books retain unknown years as NULL.
+PASS all original columns/rows in 8 application tables are unchanged.
+PASS repeating the standalone upgrade preserves a saved year.
+PASS repeating complete setup preserves that year, profiles, passwords, stock, loans and payments.
+COPYRIGHT MIGRATION PASS: 6 checks against an isolated incoming-schema database.
+
+The incoming pre-year setup was upgraded in a separate guarded schema. All original
+values in8tables stayed unchanged; unknown years stayedNULL; repeating upgrade/full
+setup retained a savedyear, passwords/profiles, stock, loans, fines and payments.
+Missing-column errors name the exact script. No real user DB/config was used.
+
+Focused GUI checks exercised the supplied REGISTRATION JFrame, masked password/
+confirmation and Show password, role/profile fields, immediate login, username
+prefill, Back/cancel; automatic Damaged/Lost Assess fine, validation/cancel/stale
+login; copyright Add/Edit/details/legacy editor; concise one-page slips/receipts,
+all matching pagination, own-only reports, true ledger totals. Earlier quantity,
+two-title checkout, account, assessment/payment and sign-out regressions passed.
+
+Environment: isolated MariaDB11.8.6, Connector/J8.0.33, Linux/Xvfb, Ant1.10.15,
+OpenJDK21 with --release8/class52. Native Windows NetBeans/JDK8 and physical paper
+printing were not performed. Printable rendering/preview/pagination were checked.
+Actual printing requires the user's system-dialog confirmation. No production
+security/performance audit is claimed. Tests use guarded disposable schemas only.
+Matching test sources are under test/. Earlier verification files are historical.
+Uploaded working connection settings and image assets are preserved unchanged.

@@ -1,0 +1,271 @@
+SMARTLIB — REQUEST QUANTITY: CODE AND PLACEMENT
+========================================================================
+
+This code is already installed in the full updated project. Keep matching Java/form
+pairs together. Do not paste duplicate methods into NetBeans generated code.
+
+Before running against an existing compatible database, import
+database/upgrade-request-quantity.sql in that selected database.
+
+1. BORROWER QUANTITY PROMPT — src/BorrowerController.java
+
+    private void requestSelectedBook() {
+        if (!hasSession() || busy) { return; }
+        final long bookId = selectedId("Select a book to request.");
+        if (bookId < 0) { return; }
+        final long userId = session.getId();
+        runTask(() -> {
+            SessionUser profile = repository.findUser(userId);
+            if (profile == null || !expectedRole.equals(profile.getRole())) {
+                return new BookDetailsData(profile, null, null);
+            }
+            return new BookDetailsData(profile, repository.findBookDetails(userId, bookId), null);
+        }, data -> {
+            if (data.profile == null || !expectedRole.equals(data.profile.getRole())) {
+                JOptionPane.showMessageDialog(frame, "Your account is no longer available. Please sign in again.");
+                signOut();
+                return;
+            }
+            if (!AppSession.replaceUser(session, data.profile)) { return; }
+            session = AppSession.getUser();
+            updateLabels();
+            if (data.book == null) {
+                JOptionPane.showMessageDialog(frame, "The book is no longer in the active catalog. Refresh the list.");
+                refresh();
+                return;
+            }
+            showRequestQuantity(data.book);
+        });
+    }
+
+    private void showRequestQuantity(Object[] book) {
+        final int available = ((Number) book[6]).intValue();
+        if (available < 1) {
+            JOptionPane.showMessageDialog(frame, "No copies of this book are currently available.");
+            return;
+        }
+        final long bookId = ((Number) book[0]).longValue();
+        JTextField title = new JTextField(String.valueOf(book[2]), 28);
+        title.setEditable(false);
+        JTextField quantity = new JTextField("1", 28);
+        quantity.setName("requestQuantity");
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        fields.add(new JLabel("Book")); fields.add(title);
+        fields.add(new JLabel("Available copies")); fields.add(new JLabel(Integer.toString(available)));
+        fields.add(new JLabel("Quantity to borrow")); fields.add(quantity);
+
+        while (hasSession() && !busy) {
+            if (JOptionPane.showConfirmDialog(frame, fields, "Request book",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) { return; }
+            if (!hasSession() || busy) { return; }
+            final int requested;
+            try {
+                requested = Integer.parseInt(quantity.getText().trim());
+                if (requested < 1) { throw new NumberFormatException(); }
+            } catch (NumberFormatException exception) {
+                JOptionPane.showMessageDialog(frame, "Enter a positive whole-number quantity, such as 1, 2, or 3.");
+                continue;
+            }
+            if (requested > available) {
+                JOptionPane.showMessageDialog(frame, "Only " + available + " copies are currently available. Choose a smaller quantity.");
+                continue;
+            }
+            final long userId = session.getId();
+            runTask(() -> { repository.requestBook(userId, bookId, requested); return null; }, ignored -> {
+                JOptionPane.showMessageDialog(frame, "Borrow request submitted for " + requested
+                        + (requested == 1 ? " copy." : " copies.") + " You can view it under Borrow Requests.");
+                refresh();
+            });
+            return;
+        }
+    }
+
+2. PERSIST THE QUANTITY — src/LibraryRepository.java
+
+    public void requestBook(long userId, long bookId) throws SQLException {
+        requestBook(userId, bookId, 1);
+    }
+    public void requestBook(long userId, long bookId, int quantity) throws SQLException {
+        if (quantity < 1) {
+            throw problem("Quantity must be a positive whole number.");
+        }
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                int capacity;
+                // Serializes requests for this title; creating a request never issues a loan.
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT total_copies - unavailable_copies AS capacity FROM books WHERE id = ? AND archived = 0 FOR UPDATE")) {
+                    statement.setLong(1, bookId);
+                    try (ResultSet rows = statement.executeQuery()) {
+                        if (!rows.next()) throw problem("The selected book is unavailable or archived. Refresh the catalog.");
+                        capacity = rows.getInt("capacity");
+                    }
+                }
+                requireBorrower(connection, userId);
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT id FROM borrow_requests WHERE user_id = ? AND book_id = ? AND status = 'PENDING'")) {
+                    statement.setLong(1, userId);
+                    statement.setLong(2, bookId);
+                    try (ResultSet rows = statement.executeQuery()) {
+                        if (rows.next()) throw problem("You already have a pending request for this book.");
+                    }
+                }
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "SELECT COALESCE(SUM(quantity), 0) AS borrowed FROM loans WHERE book_id = ? AND returned_at IS NULL")) {
+                    statement.setLong(1, bookId);
+                    try (ResultSet rows = statement.executeQuery()) {
+                        rows.next();
+                        long available = (long) capacity - rows.getLong("borrowed");
+                        if (quantity > available) {
+                            throw problem("Only " + Math.max(available, 0) + " copies of this book are currently available. "
+                                    + "Choose a smaller quantity or refresh the catalog.");
+                        }
+                    }
+                }
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO borrow_requests (user_id, book_id, quantity, status) VALUES (?, ?, ?, 'PENDING')")) {
+                    statement.setLong(1, userId);
+                    statement.setLong(2, bookId);
+                    statement.setInt(3, quantity);
+                    statement.executeUpdate();
+                }
+                connection.commit();
+            } catch (SQLException ex) {
+                rollback(connection, ex);
+                if (ex.getErrorCode() == 1062) {
+                    throw problem("You already have a pending request for this book.");
+                }
+                if (ex.getErrorCode() == 1054) {
+                    throw problem("The database needs the request-quantity update. In phpMyAdmin select your SmartLib database "
+                            + "and import database/upgrade-request-quantity.sql, then try again.");
+                }
+                throw ex;
+            }
+        }
+    }
+
+3. BORROWER REQUEST ROWS — src/LibraryRepository.java
+
+    public List<Object[]> findRequests(long userId) throws SQLException {
+        String sql = "SELECT r.id, b.title, r.requested_at, r.status, r.notes, r.quantity FROM borrow_requests r "
+                + "JOIN books b ON b.id = r.book_id WHERE r.user_id = ? ORDER BY r.requested_at DESC, r.id DESC";
+        List<Object[]> result = new ArrayList<Object[]>();
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            requireBorrower(connection, userId);
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                statement.setLong(1, userId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        result.add(new Object[] { rows.getLong("id"), rows.getString("title"),
+                            rows.getTimestamp("requested_at"), rows.getString("status"), rows.getString("notes"),
+                            rows.getInt("quantity") });
+                    }
+                }
+            }
+        } catch (SQLException exception) {
+            if (exception.getErrorCode() == 1054) {
+                throw problem("The database needs the request-quantity update. In phpMyAdmin select your SmartLib database "
+                        + "and import database/upgrade-request-quantity.sql, then try again.");
+            }
+            throw exception;
+        }
+        return result;
+    }
+
+The borrower model appends Quantity after the five original fields:
+private static final String[] REQUEST_COLUMNS = {
+    "Request ID", "Book", "Requested", "Status", "Notes", "Quantity"
+};
+
+BorrowRequest1.java/.form and BorrowRequest2.java/.form have six matching columns.
+The quantity field is a JTextField named requestQuantity in the Request book dialog.
+It does not need a separate ActionPerformed handler; OK reads and validates it.
+
+4. LIBRARIAN REQUEST ROWS — src/OperatorRepository.java
+
+    public List<Object[]> findRequests(SessionUser actor) throws SQLException {
+        return read(actor, LIBRARIAN, connection -> query(connection,
+                "SELECT r.id,b.title,u.full_name,r.requested_at,r.status,r.notes,r.quantity FROM borrow_requests r "
+                + "JOIN books b ON b.id=r.book_id JOIN users u ON u.id=r.user_id ORDER BY r.requested_at DESC,r.id DESC"));
+    }
+
+5. RELEASE THE SAVED QUANTITY AT APPROVAL — src/OperatorRepository.java
+
+    public long approveRequest(SessionUser actor, long requestId, LocalDate dueDate, String note) throws SQLException {
+        final String reviewNote = optional(note, 255, "Review note");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            Object[] reference = first(query(connection, "SELECT book_id FROM borrow_requests WHERE id=?", requestId));
+            if (reference == null) throw problem("The selected request no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            requireActiveBook(book);
+            Object[] request = first(query(connection,
+                    "SELECT book_id,user_id,status,quantity FROM borrow_requests WHERE id=? FOR UPDATE", requestId));
+            if (request == null || ((Number) request[0]).longValue() != bookId) throw problem("The request changed. Refresh the list.");
+            if (!"PENDING".equals(request[2])) throw problem("Only pending requests can be approved.");
+            long borrowerId = ((Number) request[1]).longValue();
+            requireBorrower(connection, borrowerId, true);
+            int quantity = ((Number) request[3]).intValue();
+            if (quantity < 1) throw problem("The requested quantity must be a positive whole number. Refresh the request list.");
+            requireStock(connection, book, quantity);
+            long loanId = insertLoan(connection, actor.getId(), bookId, borrowerId, quantity, dueDate);
+            update(connection, "UPDATE borrow_requests SET status='APPROVED',notes=?,reviewed_by=?,"
+                    + "reviewed_at=CURRENT_TIMESTAMP,loan_id=? WHERE id=? AND status='PENDING'",
+                    nullable(reviewNote), actor.getId(), loanId, requestId);
+            return loanId;
+        });
+    }
+
+6. SHOW THE QUANTITY IN APPROVAL — src/BorrowRequest3.java
+
+    private void approveSelectedRequest() {
+        if (!canAct()) { return; }
+        final long requestId = pendingRequestId();
+        if (requestId < 0) { return; }
+        Object[] request = selectedRow();
+        JTextField dueDate = new JTextField(LocalDate.now().plusDays(14).toString(), 28);
+        JTextField reviewNote = new JTextField("", 28);
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Book", new JLabel(text(request[1])));
+        addField(fields, "Borrower", new JLabel(text(request[2])));
+        JLabel requestedQuantity = new JLabel(text(request[6]));
+        requestedQuantity.setName("requestedQuantity");
+        addField(fields, "Quantity", requestedQuantity);
+        addField(fields, "Due date (YYYY-MM-DD)", dueDate);
+        addField(fields, "Review note", reviewNote);
+        while (JOptionPane.showConfirmDialog(this, fields, "Approve and release",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            final LocalDate dueValue;
+            final String noteValue = reviewNote.getText().trim();
+            try {
+                dueValue = readDueDate(dueDate);
+                if (noteValue.length() > 255) { throw new IllegalArgumentException("Review note must be at most 255 characters."); }
+            } catch (IllegalArgumentException exception) {
+                JOptionPane.showMessageDialog(this, exception.getMessage());
+                continue;
+            }
+            runTask(actor -> repository.approveRequest(actor, requestId, dueValue, noteValue), loanId -> {
+                JOptionPane.showMessageDialog(this, "Request approved and book released. Loan item ID: " + loanId);
+                loadRequests();
+            });
+            return;
+        }
+    }
+
+The librarian table has seven columns; Quantity is appended at index 6.
+The first six existing request-array indexes remain unchanged.
+
+7. DATABASE — database/upgrade-request-quantity.sql
+Existing requests receive quantity 1. Re-imports keep chosen quantities.
+Fresh setup and operator/base upgrade scripts include the same idempotent update.
+The main new definition is:
+    quantity INT NOT NULL DEFAULT 1
+and the positive constraint is CHECK (quantity > 0) on supporting servers.
+Application validation also rejects nonpositive counts and counts over current stock.
+
+8. PREVIOUS INSTRUCTOR CHANGES RETAINED
+Only librarians assess fines. Staff still record payments.
+Student/faculty catalog columns remain ID, Title, Author, Cabinet/Location.
+View details and the signed-in borrower's own selected-book borrow log remain.

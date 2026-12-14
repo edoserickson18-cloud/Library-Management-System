@@ -1,0 +1,38 @@
+SMARTLIB — REQUEST A CHOSEN NUMBER OF COPIES
+
+STUDENT AND FACULTY
+Select a catalog book and click Request selected book. The Request book dialog
+shows the title and current available copies, with Quantity to borrow default 1.
+Enter a positive whole number such as 1, 2, or 3. It cannot exceed available stock.
+Zero, negatives, fractions, nonnumeric text, and out-of-range integers are rejected.
+Cancel makes no request. A successful submission saves the chosen quantity.
+Both My Borrow Requests tables display the saved Quantity.
+
+LIBRARIAN
+The request list and approval dialog show the requested Quantity. Approve and
+release creates one linked loan row with that exact number of copies. Stock is
+checked again inside the approval transaction. If there are no longer enough
+copies, approval fails without creating a partial loan or changing the request
+from PENDING. Pending requests do not reserve inventory.
+
+EXISTING REQUESTS AND DATA
+The SQL upgrade adds borrow_requests.quantity with default 1 for older requests.
+It preserves request IDs, users, statuses, notes, review/loan links, and the rest
+of the application data. Repeating the upgrade preserves saved quantities.
+No database deletion, new account, or password reset is required.
+
+PREVIOUS INSTRUCTOR CHANGES
+Librarian-only fine assessment, the four-column borrower catalog, View details,
+and own borrowing-history views remain included. Existing Staff payment recording
+and the librarian's direct issue quantity option remain available.
+
+FILES
+- src/LibraryRepository.java: stores/reads/validates requested quantity.
+- src/BorrowerController.java: quantity prompt and borrower request columns.
+- src/BorrowRequest1.java/.form and BorrowRequest2.java/.form: borrower tables.
+- src/OperatorRepository.java: reads locked quantity and releases exact stock.
+- src/BorrowRequest3.java/.form: librarian Quantity column and approval details.
+- database/upgrade-request-quantity.sql: existing-database update.
+- database/setup-smartlib-connected.sql: current full setup.
+
+Start with START-HERE.txt, then see QUANTITY-CODE.txt for code snippets.

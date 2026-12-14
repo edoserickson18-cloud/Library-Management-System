@@ -1,0 +1,87 @@
+EARLIER RELEASE REFERENCE — See START-HERE.txt and INSPECTION-COPYRIGHT-CODE.txt for current instructions. This version needs the copyright-year SQL upgrade.
+
+SMARTLIB — BORROWING, REGISTRATION AND PRINTING UPDATE
+
+1. Keep a backup of your old project. Keep your working MySQL database.
+2. Extract this ZIP into a NEW folder and close old SmartLib projects in NetBeans.
+3. Start MySQL as usual. Open the NEW SmartLib-Clean-Start project.
+4. Right-click the project > Clean and Build > Run.
+   Retained project display name: FINAL NAJUD NI CHAR
+
+No new database script is needed for these features on a working current SmartLib
+database. Keep the included smartlib.properties with your existing connection.
+Earlier setup and upgrade scripts remain included for fresh/older installations.
+
+REGISTRATION — NO STAFF ACTIVATION
+On Login, choose Register. Choose Student or Faculty, enter your profile and a
+password of at least 8 characters, confirm it and submit. Successful registration
+creates an active borrower account. You can sign in immediately. Registration
+cannot create librarian or staff accounts.
+
+SELECT TWO BOOK TITLES
+Student / Faculty: Book Catalog > hold Ctrl and select one or two different rows >
+Request selected. Enter a quantity for each title and confirm once. Both requests
+are saved together, or neither is saved if one is invalid. The saved request page
+opens with the newest saved record selected. Requests do not reserve or issue stock.
+
+Librarian: select one or two catalog rows > Issue selected. Choose ONE borrower,
+per-title quantities and a due date. Both titles are issued together with one
+checkout record and the same borrowing date AND time. The borrower's slip opens.
+Alternatively select one or two PENDING requests for the SAME borrower and choose
+Approve and release. Approval releases their exact saved quantities atomically.
+The limit here is two selected TITLES per action; no new school borrowing-limit
+policy has been invented. Quantities remain limited by available stock.
+
+SAVED RECORDS AND BOOK DETAILS
+After adding/editing a book, the saved row appears first and selected; its details
+open in front. Saved borrowing/approval opens its slip, and a saved payment opens
+its receipt. Return/fine saves select and reveal their loan record.
+Book details now use readable fonts and compact labels beside their fields.
+The application uses at least 14pt screen text and includes a copyright notice.
+
+RETURN CONDITION AND DAMAGE CHARGES
+Circulation > select a loan > Inspect / return selected.
+Choose Good as New / No Damage for an undamaged return, or Damaged for damage. For a librarian's Damaged return, enter the
+TOTAL damage charge for that loan's full quantity. Saving records the return and
+the fine together. Cancel or an invalid amount saves neither. Good as New / No Damage has no
+damage charge. No fixed charge or automatic payment has been invented.
+Staff may record the condition and return; a librarian must separately assess a
+staff-flagged damage charge using Assess fine. Only librarians create fines.
+Payments are recorded by librarian or staff under Fines and payments.
+One condition applies to the whole quantity in a selected loan item. The two
+titles in a checkout can be inspected separately. Historical Lost values remain.
+
+CIRCULATION SEARCH
+The librarian circulation screen has Search and Enter support. Search a borrower,
+book, item/loan ID or checkout record ID. Search and the Show/status filter work
+together and remain applied during refresh. A newly saved selected loan is revealed.
+
+PRINT BORROWER'S SLIP
+An issued checkout opens its slip automatically. To reprint later, select its loan
+in Circulation or My Loans and choose Borrower's slip. The complete shared checkout
+is included, with borrower, books, quantities, date/time and due dates.
+
+PRINT BORROW LOG
+Choose Borrow log / reports from the librarian or staff catalog, or Print borrow log
+from Circulation / My Loans. Book Details also has Print borrow log for that exact
+book. Operators can view authorized circulation history; student/faculty reports
+show only the signed-in borrower's own records. Filter roles, dates/status or search,
+then Apply / refresh. Counts add copies in saved loans, including returned copies;
+outstanding counts only unreturned copies. Pending requests are excluded.
+
+MONEY COLLECTIONS AND PAYMENT RECEIPTS
+Fines and payments > Collections report. Choose Student/Faculty/All and an inclusive
+PAYMENT date range, optionally search, then Apply / refresh. Totals are money actually
+received from fine_payments receipts, not assessed fines or unpaid balances. Older
+paid totals without a saved receipt ledger are not invented or counted.
+A newly saved payment opens its receipt with amount, date/time and received-by data.
+
+PRINTING
+Every report has full printable details, Print preview and Print. Preview checks
+all pages, including records below the visible table area. Print opens the system
+printer dialog; choose your printer (or a PDF printer if installed) and confirm.
+Cancel does not print or change data. Refresh after changing filters or records.
+Book descriptions and CURRENT stock are values at report loading time, while saved
+loan quantities and dates are history. The report states its generation time.
+
+See ENHANCEMENTS-CODE.txt and ENHANCEMENTS-VERIFICATION.txt for source and checks.

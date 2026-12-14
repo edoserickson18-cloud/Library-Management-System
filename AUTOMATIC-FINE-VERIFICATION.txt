@@ -1,0 +1,48 @@
+SMARTLIB - AUTOMATIC FINE VERIFICATION
+Verified: 4 December 2026
+
+PASS Ant clean jar, strict Java8 compilation and distribution class52 / LOGIN checks.
+PASS manual Assess fine widget/helper/listener absent from Java and matching form.
+PASS distinct project identity SmartLib - Automatic Fine.
+
+FOCUSED WORKFLOW / REGRESSION CHECKS
+DirectInspectionAssessmentTest:
+  DIRECT INSPECTION ASSESSMENT PASS: 45 checks.
+DirectInspectionGuiTest:
+  DIRECT INSPECTION GUI PASS: 31 checks; no printing submitted.
+InspectionFinePopupGuiTest:
+  INSPECTION FINE POPUP GUI PASS: 27 checks; no printing submitted.
+CirculationEnhancementGuiTest:
+  CIRCULATION ENHANCEMENT GUI PASS: 24 checks; no printing submitted.
+LostInspectionChargeTest:
+  LOST INSPECTION CHARGE PASS: 22 checks.
+DamageChargeIntegrationTest:
+  DAMAGE CHARGE PASS: 17 checks.
+OperatorListenerTest:
+  OPERATOR LISTENER PASS: 13 forms; 166 controls agree with designer metadata; 155 buttons each have exactly one direct handler.
+InspectionPaymentPermissionsTest:
+  INSPECTION/PAYMENT PASS: 34 repository checks, including competing returns and mixed-role payments.
+StaffInspectGuiTest:
+  STAFF INSPECT GUI PASS: 18 checks for Good as New / No Damage, and Damaged, quantities, audit, cancellation and stale sessions.
+OperatorRepositoryIntegrationTest:
+  OPERATOR REPOSITORY PASS: 100 checks, including concurrent issue/approval/payments.
+OperatorGuiTest:
+  OPERATOR GUI PASS: 217 assertions; 13 pages; catalog/issue/return/accounts/requests/locations/fines/payments/filers/profile/password workflows.
+
+Actual GUI checks prove no manual fine button is present, no extra Return click
+is used after Damaged/Lost selection, saved staff-returned conditions open assessment
+directly, Enter submits the amount, existing fees do not duplicate, cancels/stale
+logins save nothing new and healthy returns stay uncharged. Full operator workflows
+now exercise automatic damage assessment before staff payment, not the removed action.
+
+Only the librarian circulation Java/form, project display name and relevant tests/
+documentation changed from the previous supplied build. Other source, images,
+schema scripts and working configuration were byte-preserved.
+Existing canonical reason matching is exact (New Damage/Damage/Damaged/Lost,
+case-insensitive, trimmed); arbitrary legacy free-form reasons are not guessed.
+
+Tests used isolated guarded local schemas, not the user's database or connection
+configuration. Environment: OpenJDK21/--release8, Ant, MariaDB11.8.6, Connector/J8.0.33,
+Linux/Xvfb. Native Windows NetBeans/JDK8 and paper printing were not performed.
+No additional SQL is needed. Earlier full feature verification reports are retained;
+unrelated features were not retested solely for this toolbar removal.

@@ -1,0 +1,37 @@
+HISTORICAL NOTE: This describes the previous instructor update. The CURRENT quantity update requires the SQL import in START-HERE.txt / QUANTITY-UPDATE.txt.
+
+SMARTLIB — INSTRUCTOR REQUESTED UPDATE
+
+1. LIBRARIAN-ONLY FINE ASSESSMENT
+Librarian > Circulation > select a loan > Assess fine.
+New button: assessFine1. Enter a reason and a positive amount (max 2 decimals).
+Staff Circulation no longer has its former q1 assessment button.
+OperatorRepository.assessFine requires LIBRARIAN, so hiding the button is not
+its only protection. Existing fines are retained with their original audit data.
+Staff can still record payments against existing fines.
+
+2. SIMPLIFIED STUDENT AND FACULTY CATALOGS
+The visible table has only: ID | Title | Author | Cabinet/Location.
+ISBN/category/stock values are in View Details instead of separate table columns.
+Search still matches hidden ISBN/category values.
+
+3. VIEW DETAILS AND BORROW LOG
+Select a row and click View Details, or double-click a book row.
+The window shows book information, total/available/unavailable copies, and
+My borrow log for that selected title. The log lists your own quantities,
+borrowed/due/returned dates, condition, and status. Other borrowers' histories
+and identities are not included. If you have not borrowed the title, the log
+is empty and explains that no own history exists.
+The view is read-only and closes when its login/session is no longer current.
+
+4. RUN THE UPDATE
+Keep your existing database and connection settings.
+Extract this ZIP to a separate folder and close your old project in NetBeans.
+Open the new SmartLib-Clean-Start folder. The retained NetBeans display name is
+FINAL NAJUD NI CHAR. Clean and Build, then Run from LOGIN.
+For this CURRENT quantity version, import database/upgrade-request-quantity.sql once.
+
+5. CODE
+Complete .java/.form files are in src/. Keep matching form pairs together.
+CODE-CHANGES.txt identifies the main changed methods and component names.
+The uploaded custom showBookEditor and showIssueDialog files are preserved.

@@ -1,0 +1,39 @@
+SMARTLIB - AUTOMATIC FINE (NO SEPARATE ASSESS BUTTON)
+
+OPEN THE CORRECT VERSION
+1. Close ALL running SmartLib windows and close older project copies in NetBeans.
+2. Extract this ZIP into a NEW folder.
+3. File > Open Project > select the SmartLib-Automatic-Fine folder.
+   Its distinct NetBeans project name is: SmartLib - Automatic Fine
+4. Right-click THAT project > Clean and Build > Run.
+5. Go to Librarian > Circulation.
+   The updated screen has Refresh and Inspect / return selected.
+   There is NO separate Assess fine toolbar button.
+
+DIRECT FLOW
+- Select a loan row first, then click Inspect / return selected.
+- If its saved condition is Damaged/Lost, including a Returned record, Assess fine
+  opens directly. There is no extra Return or Assess button click.
+- For a pending normal loan, choose Damaged/Lost in the Inspector. The Inspector
+  closes and Assess fine opens immediately, without clicking Return again.
+- Enter the TOTAL charge and press Enter or OK. The reason/book/borrower are filled.
+- Good as New / No Damage uses its normal return action and creates no damage fine.
+
+EXISTING FINES / CANCEL
+An existing standard damage/loss assessment is displayed instead of charging again.
+The shown amount is its original assessment, not a statement of remaining balance.
+If a charge exists before the loan was returned, an explicit return-only action
+can complete that return without creating another fine.
+Cancel saves nothing new. A staff-completed return keeps its date, staff author
+and stock unchanged when the librarian later assesses its fine.
+Payments remain separate under Fines and payments; no receipt/payment is invented.
+
+DATABASE AND EARLIER FEATURES
+Keep your working MySQL database and smartlib.properties. This toolbar/direct-popup
+update needs NO additional SQL. If you never applied the earlier copyright-year
+upgrade, import database/upgrade-book-copyright-year.sql into your selected existing
+database once. Do not delete your database. Fresh setup script is also included.
+Your REGISTRATION JFrame, book copyright years, short printouts and two-title
+borrowing remain included.
+
+See AUTOMATIC-FINE-CODE.txt and AUTOMATIC-FINE-VERIFICATION.txt.

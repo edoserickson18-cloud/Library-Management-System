@@ -1,0 +1,277 @@
+SMARTLIB — LIBRARIAN / STAFF VIEW DETAILS CODE
+========================================================================
+
+The full project already includes this code. Keep .java and .form pairs together.
+Do not paste duplicate methods or event listeners.
+
+COMPONENTS
+Librarian: booktable4, viewdetails3 -> viewdetails3ActionPerformed.
+Staff: n4, viewdetails4 -> viewdetails4ActionPerformed.
+Double-left-clicking either catalog row opens the same selected-title view.
+
+1. COMPACT TABLE MODELS
+Both role catalogs use ID, Title, Author, Cabinet/Location.
+The existing full-record repository API stays in its original nine-column shape.
+Each frame projects a full saved row with:
+    new Object[] { book[0], book[2], book[3], book[8] }
+
+2. LIBRARIAN VIEW DETAILS — src/LibrarianDashboard.java
+
+    private void viewdetails3ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_viewdetails3ActionPerformed
+        viewSelectedBookDetails();
+    }
+
+    private void viewSelectedBookDetails() {
+        if (!canAct()) { return; }
+        final long bookId = selectedId("Select a book to view its details.");
+        if (bookId < 0) { return; }
+        runTask(actor -> {
+            Object[] book = repository.findBookDetails(actor, bookId);
+            List<Object[]> history = book == null ? null : repository.findBookBorrowLog(actor, bookId);
+            return new BookDetailsData(book, history);
+        }, data -> {
+            if (data.book == null) {
+                JOptionPane.showMessageDialog(this, "The book is no longer in the active catalog. Refresh the list.");
+                loadBooks();
+                return;
+            }
+            new OperatorBookDetailsDialog(this, session, data.book, data.history).setVisible(true);
+        });
+    }
+
+3. STAFF VIEW DETAILS — src/StaffDashboard.java
+
+    private void viewdetails4ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_viewdetails4ActionPerformed
+        viewSelectedBookDetails();
+    }
+
+    private void viewSelectedBookDetails() {
+        if (!canAct()) { return; }
+        int row = selectedModelRow("Select a book to view its details.");
+        if (row < 0) { return; }
+        final long bookId = rowId(row);
+        final SessionUser actor = session;
+        runTask(() -> {
+            Object[] book = repository.findBookDetails(actor, bookId);
+            List<Object[]> history = book == null ? null : repository.findBookBorrowLog(actor, bookId);
+            return new BookDetailsData(book, history);
+        }, data -> {
+            if (data.book == null) {
+                JOptionPane.showMessageDialog(this, "The book is no longer in the active catalog. Refresh the list.");
+                loadData();
+                return;
+            }
+            new OperatorBookDetailsDialog(this, session, data.book, data.history).setVisible(true);
+        });
+    }
+
+4. FRESH BOOK RECORD — src/OperatorRepository.java
+
+    public Object[] findBookDetails(SessionUser actor, long bookId) throws SQLException {
+        return read(actor, null, connection -> first(query(connection,
+                "SELECT b.id,b.isbn,b.title,b.author,b.category,b.total_copies,"
+                + "GREATEST(b.total_copies-b.unavailable_copies-COALESCE(a.borrowed,0),0) AS available,"
+                + "LEAST(b.total_copies,b.unavailable_copies+COALESCE(a.borrowed,0)) AS unavailable,b.location "
+                + "FROM books b LEFT JOIN (SELECT book_id,SUM(quantity) AS borrowed FROM loans "
+                + "WHERE returned_at IS NULL GROUP BY book_id) a ON a.book_id=b.id "
+                + "WHERE b.id=? AND b.archived=0", bookId)));
+    }
+
+5. SELECTED-TITLE BORROW LOG — src/OperatorRepository.java
+
+    public List<Object[]> findBookBorrowLog(SessionUser actor, long bookId) throws SQLException {
+        return read(actor, null, connection -> query(connection,
+                "SELECT l.id,l.record_id,u.full_name,u.role,l.quantity,l.borrowed_at,l.due_at,"
+                + "l.returned_at,l.book_condition,CASE WHEN l.returned_at IS NOT NULL THEN 'Returned' "
+                + "WHEN l.due_at<CURRENT_TIMESTAMP THEN 'Overdue' ELSE 'Active' END AS status "
+                + "FROM loans l JOIN users u ON u.id=l.user_id WHERE l.book_id=? "
+                + "AND u.role IN ('STUDENT','FACULTY') ORDER BY l.borrowed_at DESC,l.id DESC", bookId));
+    }
+
+6. DETAILS WINDOW — src/OperatorBookDetailsDialog.java
+This is a read-only Swing JDialog built in code; it has no separate .form file.
+Only operators may read all-borrower history. Borrower details remain own-history.
+Complete dialog source:
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.GridLayout;
+import java.awt.Toolkit;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.Collections;
+import java.util.List;
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.Timer;
+import javax.swing.WindowConstants;
+import javax.swing.table.DefaultTableModel;
+
+/** Read-only selected-title details for authorized library operators. */
+public final class OperatorBookDetailsDialog extends JDialog {
+    private final JFrame ownerFrame;
+    private final SessionUser capturedSession;
+    private final long bookId;
+    private final JTextField titleField = detailField();
+    private final JTextField isbnField = detailField();
+    private final JTextField categoryField = detailField();
+    private final JTextField totalField = detailField();
+    private final JTextField availableField = detailField();
+    private final JTable borrowLogTable = new JTable();
+    private final Timer sessionWatch;
+
+    /**
+     * book: ID, ISBN, Title, Author, Category, Total, Available, Unavailable,
+     * Location. history: Item ID, Record ID, Borrower, Role, Qty, Borrowed,
+     * Due, Returned, Condition, Status. The caller loads both in a background
+     * repository task before opening this window.
+     */
+    public OperatorBookDetailsDialog(JFrame parent, final SessionUser session,
+            Object[] book, List<Object[]> history) {
+        super(parent, "Book Details | " + text(book[2]), true);
+        ownerFrame = parent;
+        capturedSession = session;
+        bookId = ((Number) book[0]).longValue();
+        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+
+        JPanel content = new JPanel(new BorderLayout(12, 12));
+        content.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        JPanel details = new JPanel(new GridLayout(0, 2, 12, 6));
+        details.setBorder(BorderFactory.createTitledBorder("Book details"));
+        addDetail(details, "ID", detailField(), book[0]);
+        addDetail(details, "Title", titleField, book[2]);
+        addDetail(details, "Author", detailField(), book[3]);
+        addDetail(details, "Cabinet / Location", detailField(), book[8]);
+        addDetail(details, "ISBN", isbnField, book[1]);
+        addDetail(details, "Category", categoryField, book[4]);
+        addDetail(details, "Total copies", totalField, book[5]);
+        addDetail(details, "Available copies", availableField, book[6]);
+        addDetail(details, "Unavailable copies", detailField(), book[7]);
+        content.add(details, BorderLayout.NORTH);
+
+        List<Object[]> rows = history == null
+                ? Collections.<Object[]>emptyList() : history;
+        final String[] columns = {"Item ID", "Record ID", "Borrower", "Role",
+            "Qty", "Borrowed", "Due", "Returned", "Condition", "Status"};
+        borrowLogTable.setModel(new DefaultTableModel(
+                rows.toArray(new Object[rows.size()][]), columns) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+            @Override public Class<?> getColumnClass(int column) {
+                for (int row = 0; row < getRowCount(); row++) {
+                    Object value = getValueAt(row, column);
+                    if (value != null) { return value.getClass(); }
+                }
+                return Object.class;
+            }
+        });
+        borrowLogTable.setName("borrowLogTable");
+        borrowLogTable.setAutoCreateRowSorter(true);
+        borrowLogTable.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        borrowLogTable.getTableHeader().setReorderingAllowed(false);
+        borrowLogTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        int[] widths = {70, 130, 180, 90, 50, 150, 150, 150, 100, 95};
+        for (int column = 0; column < widths.length; column++) {
+            borrowLogTable.getColumnModel().getColumn(column).setPreferredWidth(widths[column]);
+        }
+        JScrollPane logScroll = new JScrollPane(borrowLogTable);
+        logScroll.setPreferredSize(new Dimension(1080, 220));
+        JPanel logPanel = new JPanel(new BorderLayout(6, 6));
+        logPanel.setBorder(BorderFactory.createTitledBorder(
+                "Borrow log - All borrowers for this book"));
+        logPanel.add(new JLabel(rows.isEmpty()
+                ? "No borrowing records for this book yet."
+                : "Student and faculty borrowing records for the selected book are shown."),
+                BorderLayout.NORTH);
+        logPanel.add(logScroll, BorderLayout.CENTER);
+        content.add(logPanel, BorderLayout.CENTER);
+
+        JButton close = new JButton("Close");
+        close.setName("closeBookDetails");
+        close.addActionListener(event -> dispose());
+        JPanel actions = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT));
+        actions.add(close);
+        content.add(actions, BorderLayout.SOUTH);
+        setContentPane(content);
+        getRootPane().setDefaultButton(close);
+        getRootPane().registerKeyboardAction(event -> dispose(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0),
+                javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
+
+        // The owner closes its owned dialog on navigation. The token also closes
+        // this modal view if another login occurs during its nested event loop.
+        sessionWatch = new Timer(150, event -> {
+            if (!currentSession()) { dispose(); }
+        });
+        sessionWatch.setInitialDelay(0);
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowOpened(WindowEvent event) { sessionWatch.start(); }
+        });
+
+        Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
+        int usableWidth = Math.max(1, screen.width - 60);
+        int usableHeight = Math.max(1, screen.height - 60);
+        setSize(Math.min(1180, usableWidth), Math.min(700, usableHeight));
+        setMinimumSize(new Dimension(Math.min(850, usableWidth), Math.min(560, usableHeight)));
+        setLocationRelativeTo(parent);
+    }
+
+    private boolean currentSession() {
+        SessionUser current = AppSession.getUser();
+        return capturedSession != null
+                && ("LIBRARIAN".equals(capturedSession.getRole())
+                    || "STAFF".equals(capturedSession.getRole()))
+                && current != null
+                && capturedSession.getRole().equals(current.getRole())
+                && AppSession.isCurrent(capturedSession)
+                && ownerFrame != null && ownerFrame.isDisplayable();
+    }
+
+    @Override public void setVisible(boolean visible) {
+        if (visible && !currentSession()) {
+            dispose();
+            return;
+        }
+        super.setVisible(visible);
+    }
+
+    @Override public void dispose() {
+        if (sessionWatch != null) { sessionWatch.stop(); }
+        super.dispose();
+    }
+
+    private static JTextField detailField() {
+        JTextField field = new JTextField();
+        field.setEditable(false);
+        return field;
+    }
+
+    private static void addDetail(JPanel panel, String caption, JTextField field, Object value) {
+        JLabel label = new JLabel(caption);
+        label.setLabelFor(field);
+        field.setText(text(value));
+        field.setCaretPosition(0);
+        panel.add(label);
+        panel.add(field);
+    }
+
+    private static String text(Object value) { return value == null ? "" : value.toString(); }
+}
+
+
+7. EXISTING ACTIONS
+Librarian selectedRow()[1] is now the displayed Title for the Issue dialog.
+Edit still calls repository.findBook(actor,id), whose saved stock shape is unchanged.
+Staff rowText(row,1) is now the Title for Assign location.
+Saved IDs still come from the model after convertRowIndexToModel sorting conversion.
+
+8. DATABASE
+This details feature adds no SQL columns. Keep the earlier quantity upgrade if
+already applied; otherwise import database/upgrade-request-quantity.sql once.

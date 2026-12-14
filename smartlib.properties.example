@@ -1,0 +1,6 @@
+# Copy this file to smartlib.properties beside build.xml.
+# Keep your existing configuration when updating a working project.
+# For a fresh database, import database/setup-smartlib-connected.sql first.
+db.url=jdbc:mysql://localhost:3306/smartlib_connected
+db.user=root
+db.password=

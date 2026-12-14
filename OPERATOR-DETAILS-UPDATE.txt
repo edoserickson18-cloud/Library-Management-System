@@ -1,0 +1,31 @@
+SMARTLIB — INFORMATIVE BOOK DETAILS FOR LIBRARIAN AND STAFF
+
+Book catalogs now display four columns: ID, Title, Author, Cabinet/Location.
+Select a saved book row and choose View details, or double-click that row.
+
+The read-only operator window shows:
+- ID, ISBN, title, author, category and cabinet/location.
+- Total copies, current available copies and unavailable copies.
+- The selected title's borrow log across borrowers: loan item/record IDs,
+  borrower name and role, quantity, borrowed/due/returned dates, condition/status.
+Unavailable in this view includes borrowed and out-of-service copies. The existing
+book editor still uses stored out-of-service copies, so editing stock does not
+add outstanding loans into that field a second time.
+
+Details and history are queried by the selected saved ID after sorting. Current
+book information is reloaded when opening the window. Archived/deleted titles
+are handled with a refresh message. The view is read-only and closes if the
+captured login is replaced or its owner window closes.
+
+Librarian and staff reads recheck their live active database account and role.
+Student/faculty APIs and dialogs still expose only their own selected-title log.
+No passwords, password hashes, email addresses or contact profiles are added to
+this operator details view.
+
+Existing Add/Edit/Issue/Archive and Assign location actions remain available.
+The requested-quantity and librarian-only fine updates remain included.
+
+SQL
+No new columns are needed for this details feature. The earlier quantity upgrade
+is still required if it was never imported; select the existing database and use
+database/upgrade-request-quantity.sql. Do not delete or recreate the database.

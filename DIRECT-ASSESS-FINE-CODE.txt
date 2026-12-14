@@ -1,0 +1,1852 @@
+EARLIER VERSION — Current instructions/code: START-HERE.txt and AUTOMATIC-FINE-CODE.txt. The current project has no separate Assess fine button.
+
+SMARTLIB — DIRECT ASSESS FINE CODE
+
+The code is already installed in src/. Keep each matching Java/form pair.
+Do not paste duplicate methods into existing event handlers.
+
+Librarian button: ins1 -> inspectSelectedLoan.
+The saved loan is re-read using findInspectionForAssessment before opening a popup.
+Saved Damaged/Lost records go directly to Assess fine, including staff returns.
+Normal pending loans show their condition Inspector. Selecting Damaged/Lost sets
+the local JOptionPane value, closes that Inspector and immediately opens assessment.
+No second Return click or separate assessFine1 button click is required.
+Amount receives focus; Enter or OK confirms the librarian's chosen total.
+
+assessInspectionFine saves a new return/stock/fine atomically for pending items,
+or adds only the fine to a matching completed staff return. Its original return
+author/time and stock are preserved. Standard condition assessments are checked
+under the loan lock so competing automatic/manual confirmations do not duplicate.
+Recognized standard reason labels: New Damage, Damage, Damaged, Lost (trimmed,
+case-insensitive). Other free-form legacy descriptions are not guessed or rewritten.
+
+An existing assessment is shown read-only with its original amount. For an item
+not yet returned, an explicit return-only confirmation can complete that return
+without creating a second fine. Healthy returns remain free of damage charges.
+The manual Assess fine button remains available for other charges.
+
+Complete current sources below; the changed screen's component guide is refreshed.
+
+==============================================================================
+src/CirculationDashboard.java
+==============================================================================
+
+import java.awt.GridLayout;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.SwingWorker;
+import javax.swing.table.DefaultTableModel;
+
+
+public class CirculationDashboard extends javax.swing.JFrame {
+
+    /**
+     * Creates new form CirculationDashboard
+     */
+    public CirculationDashboard() {
+        initComponents();
+        setTitle("SmartLib | Librarian | Circulation");
+        setLocationRelativeTo(null);
+        setResizable(false);
+        jLabel11.setText("");
+        configureTable();
+        SmartLibStyle.apply(this);
+    }
+
+    private static final String[] TABLE_COLUMNS = {"Item ID", "Record ID", "Book", "Borrower", "Qty", "Borrowed", "Due", "Returned", "Condition", "Status"};
+    private final OperatorRepository repository = new OperatorRepository();
+    private SessionUser session;
+    private boolean busy;
+    private List<Object[]> loadedLoans = new ArrayList<Object[]>();
+    private long refreshedLoanId = -1;
+
+    /** Initialize this forms table before loading saved database rows. */
+    private void configureTable() {
+        table6.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        table6.setAutoCreateRowSorter(true);
+        table6.getTableHeader().setReorderingAllowed(false);
+        setRows(new ArrayList<Object[]>());
+    }
+
+    private void setRows(List<Object[]> rows) {
+        table6.setModel(new DefaultTableModel(rows.toArray(new Object[rows.size()][]), TABLE_COLUMNS) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+            @Override public Class<?> getColumnClass(int column) {
+                for (int row = 0; row < getRowCount(); row++) {
+                    Object value = getValueAt(row, column);
+                    if (value != null) { return value.getClass(); }
+                }
+                return Object.class;
+            }
+        });
+    }
+
+    private boolean hasSession(SessionUser captured) {
+        return captured != null && AppSession.isCurrent(captured) && isDisplayable();
+    }
+
+    private boolean canAct() {
+        return !busy && hasSession(session);
+    }
+
+    private void updateLabels() {
+        jLabel11.setText(session.getFullName());
+        jLabel12.setText("Librarian");
+    }
+
+    private void setBusy(boolean loading) {
+        busy = loading;
+        for (JComponent control : new JComponent[] { f1, b1, acc2, refdata10, bookcat99, oa1, c1, cmb1, ref0, ins1, assessFine1, table6, circulationSearch1, circulationSearchButton1, printBorrowLog1, printBorrowerSlip1 }) {
+            control.setEnabled(!loading);
+        }
+        // The sign-out button remains usable during database work.
+    }
+
+    private long selectedId(String prompt) {
+        int selected = table6.getSelectedRow();
+        if (selected < 0) {
+            JOptionPane.showMessageDialog(this, prompt);
+            return -1;
+        }
+        int row = table6.convertRowIndexToModel(selected);
+        return ((Number) table6.getModel().getValueAt(row, 0)).longValue();
+    }
+
+    private Object[] selectedRow() {
+        int row = table6.convertRowIndexToModel(table6.getSelectedRow());
+        Object[] values = new Object[table6.getModel().getColumnCount()];
+        for (int column = 0; column < values.length; column++) {
+            values[column] = table6.getModel().getValueAt(row, column);
+        }
+        return values;
+    }
+
+    private interface Work<T> {
+        T run(SessionUser actor) throws Exception;
+    }
+
+    private static final class Result<T> {
+        final SessionUser profile;
+        final T value;
+        Result(SessionUser profile, T value) { this.profile = profile; this.value = value; }
+    }
+
+    /** Revalidate the signed-in librarian and keep SQL work off the event thread. */
+    private <T> void runTask(Work<T> work, Consumer<T> success) {
+        if (!canAct()) { return; }
+        final SessionUser captured = session;
+        setBusy(true);
+        new SwingWorker<Result<T>, Void>() {
+            @Override protected Result<T> doInBackground() throws Exception {
+                SessionUser profile = repository.currentUser(captured);
+                if (profile == null || !"LIBRARIAN".equals(profile.getRole())) {
+                    return new Result<T>(null, null);
+                }
+                return new Result<T>(profile, work.run(profile));
+            }
+            @Override protected void done() {
+                if (!hasSession(captured)) { return; }
+                setBusy(false);
+                try {
+                    Result<T> result = get();
+                    if (result.profile == null) {
+                        JOptionPane.showMessageDialog(CirculationDashboard.this,
+                                "Your account is no longer available. Please sign in again.");
+                        signOut();
+                        return;
+                    }
+                    if (!AppSession.replaceUser(captured, result.profile)) { return; }
+                    session = AppSession.getUser();
+                    updateLabels();
+                    success.accept(result.value);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException exception) {
+                    Throwable cause = exception.getCause();
+                    String detail = cause instanceof SQLException ? cause.getMessage() : "Please try again.";
+                    JOptionPane.showMessageDialog(CirculationDashboard.this,
+                            "The action could not be completed.\n" + detail,
+                            "SmartLib", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void signOut() {
+        AppSession.signOut();
+        LOGIN login = new LOGIN();
+        login.setLocationRelativeTo(this);
+        login.setVisible(true);
+        dispose();
+    }
+
+    private static String text(Object value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private static void addField(JPanel panel, String caption, JComponent field) {
+        JLabel label = new JLabel(caption);
+        label.setLabelFor(field);
+        panel.add(label);
+        panel.add(field);
+    }
+
+    private LocalDate readDueDate(JTextField field) {
+        try {
+            LocalDate date = LocalDate.parse(field.getText().trim());
+            if (date.isBefore(LocalDate.now())) {
+                throw new IllegalArgumentException("The due date must be today or later.");
+            }
+            return date;
+        } catch (DateTimeParseException exception) {
+            throw new IllegalArgumentException("Enter the due date as YYYY-MM-DD.");
+        }
+    }
+
+    private void loadLoans() {
+        final String filter = (String) cmb1.getSelectedItem();
+        runTask(actor -> repository.findLoans(actor, filter), rows -> {
+            loadedLoans = rows;
+            applyCirculationSearch();
+        });
+    }
+
+    /** Search uses literal text over the current saved-loan/status result. */
+    private void applyCirculationSearch() {
+        if (!canAct()) { return; }
+        String keyword = circulationSearch1.getText().trim().toLowerCase(java.util.Locale.ROOT);
+        List<Object[]> matching = new ArrayList<Object[]>();
+        Object[] preferred = null;
+        for (Object[] row : loadedLoans) {
+            boolean match = keyword.isEmpty();
+            for (int column : new int[] {0, 1, 2, 3}) {
+                if (text(row[column]).toLowerCase(java.util.Locale.ROOT).contains(keyword)) { match = true; }
+            }
+            if (match) {
+                if (((Number) row[0]).longValue() == refreshedLoanId) { preferred = row; }
+                else { matching.add(row); }
+            }
+        }
+        if (preferred != null) { matching.add(0, preferred); }
+        setRows(matching);
+        if (preferred != null) {
+            int view = table6.convertRowIndexToView(0);
+            table6.setRowSelectionInterval(view, view);
+            table6.scrollRectToVisible(table6.getCellRect(view, 0, true));
+            toFront();
+            requestFocus();
+        }
+        refreshedLoanId = -1;
+    }
+
+    private void inspectSelectedLoan() {
+        if (!canAct()) { return; }
+        final long loanId = selectedId("Select a loan to inspect.");
+        if (loanId < 0) { return; }
+        // A staff return or assessment may have changed since this table loaded.
+        runTask(actor -> repository.findInspectionForAssessment(actor, loanId), loan -> {
+            if (loan == null) {
+                JOptionPane.showMessageDialog(this, "The selected loan no longer exists. Refresh the list.");
+                return;
+            }
+            openInspection(loan);
+        });
+    }
+
+    private static String inspectionCondition(Object value) {
+        String condition = text(value).trim().toUpperCase(java.util.Locale.ROOT);
+        if ("DAMAGED".equals(condition) || "DAMAGE".equals(condition) || "NEW DAMAGE".equals(condition)) { return "Damaged"; }
+        if ("LOST".equals(condition)) { return "Lost"; }
+        return null;
+    }
+
+    /** Saved damaged/lost loans go straight to assessment, including staff returns. */
+    private void openInspection(Object[] loan) {
+        if (!canAct()) { return; }
+        final SessionUser captured = session;
+        String recordedCondition = inspectionCondition(loan[8]);
+        if (loan.length > 10 && loan[10] != null && (recordedCondition != null || loan[7] != null)) {
+            showExistingInspectionFine(loan, recordedCondition);
+            return;
+        }
+        if (recordedCondition != null) {
+            assessInspection(loan, recordedCondition, captured);
+            return;
+        }
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Item ID", new JLabel(text(loan[0])));
+        addField(fields, "Record ID", new JLabel(text(loan[1])));
+        addField(fields, "Book", new JLabel(text(loan[2])));
+        addField(fields, "Borrower", new JLabel(text(loan[3])));
+        addField(fields, "Quantity", new JLabel(text(loan[4])));
+        addField(fields, "Borrowed", new JLabel(text(loan[5])));
+        addField(fields, "Due", new JLabel(text(loan[6])));
+        addField(fields, "Returned", new JLabel(text(loan[7])));
+        addField(fields, "Condition", new JLabel(text(loan[8])));
+        addField(fields, "Status", new JLabel(text(loan[9])));
+        if (loan[7] != null) {
+            JOptionPane.showMessageDialog(this, fields, "Inspect loan", JOptionPane.PLAIN_MESSAGE);
+            return;
+        }
+        JComboBox<String> condition = new JComboBox<String>(new String[] {"Good as New / No Damage", "Damaged", "Lost"});
+        condition.setName("returnCondition");
+        addField(fields, "Return condition", condition);
+        Object[] options = {"Return selected loan", "Close"};
+        final Object assessNow = new Object();
+        final JOptionPane inspection = new JOptionPane(fields, JOptionPane.PLAIN_MESSAGE,
+                JOptionPane.DEFAULT_OPTION, null, options, options[1]);
+        final javax.swing.JDialog dialog = inspection.createDialog(this, "Inspect loan");
+        condition.addActionListener(event -> {
+            if (condition.getSelectedIndex() > 0 && dialog.isShowing()) {
+                // Close this modal before opening Assess fine, without another button click.
+                inspection.setValue(assessNow);
+            }
+        });
+        dialog.setVisible(true);
+        Object selected = inspection.getValue();
+        dialog.dispose();
+        if (!canAct() || !AppSession.isCurrent(captured)) { return; }
+        if (selected == assessNow) {
+            assessInspection(loan, condition.getSelectedIndex() == 2 ? "Lost" : "Damaged", captured);
+            return;
+        }
+        if (!"Return selected loan".equals(selected)) { return; }
+        final long loanId = ((Number) loan[0]).longValue();
+        runTask(actor -> {
+            repository.returnLoanWithDamageCharge(actor, loanId, "Good as New / No Damage", BigDecimal.ZERO);
+            return null;
+        }, ignored -> {
+            JOptionPane.showMessageDialog(this, "Loan returned. No damage charge.");
+            refreshedLoanId = loanId;
+            loadLoans();
+        });
+    }
+
+    private void assessInspection(Object[] loan, String condition, SessionUser captured) {
+        if (!canAct() || !AppSession.isCurrent(captured)) { return; }
+        if (loan.length > 10 && loan[10] != null) {
+            showExistingInspectionFine(loan, condition);
+            return;
+        }
+        final BigDecimal charge = inspectionFineAmount(loan, condition, captured);
+        if (charge == null || !canAct() || !AppSession.isCurrent(captured)) { return; }
+        final long loanId = ((Number) loan[0]).longValue();
+        runTask(actor -> repository.assessInspectionFine(actor, loanId, condition, charge), fineId -> {
+            JOptionPane.showMessageDialog(this, (loan[7] == null ? "Loan returned. " : "")
+                    + condition + " fine assessed: " + charge.toPlainString() + ".\nFine ID: " + fineId);
+            refreshedLoanId = loanId;
+            loadLoans();
+        });
+    }
+
+    private void showExistingInspectionFine(Object[] loan, String returnCondition) {
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Borrower", new JLabel(text(loan[3])));
+        addField(fields, "Book", new JLabel(text(loan[2])));
+        addField(fields, "Recorded condition", new JLabel(text(loan[8])));
+        addField(fields, "Fine ID", new JLabel(text(loan[10])));
+        addField(fields, "Original assessment amount", new JLabel("PHP " + text(loan[11])));
+        addField(fields, "Status", new JLabel("Fine already assessed. Review it in Fines and payments."));
+        if (loan[7] == null && returnCondition != null) {
+            addField(fields, "Return", new JLabel("Confirm the return using this existing fine; no new charge."));
+            final SessionUser captured = session;
+            Object[] options = {"Return selected loan", "Close"};
+            if (JOptionPane.showOptionDialog(this, fields, "Assess fine", JOptionPane.DEFAULT_OPTION,
+                    JOptionPane.PLAIN_MESSAGE, null, options, options[1]) != 0
+                    || !canAct() || !AppSession.isCurrent(captured)) { return; }
+            final long loanId = ((Number) loan[0]).longValue();
+            runTask(actor -> { repository.returnLoan(actor, loanId, returnCondition); return null; }, ignored -> {
+                JOptionPane.showMessageDialog(this, "Loan returned. Existing fine unchanged.");
+                refreshedLoanId = loanId;
+                loadLoans();
+            });
+            return;
+        }
+        JOptionPane.showMessageDialog(this, fields, "Assess fine", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    /** Collect an inspection charge before saving either the return or the fine. */
+    private BigDecimal inspectionFineAmount(Object[] loan, String condition, SessionUser captured) {
+        JTextField reason = new JTextField(condition, 24);
+        reason.setName("reason");
+        reason.setEditable(false);
+        JTextField amount = new JTextField(16);
+        amount.setName("amount");
+        amount.addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0 && amount.isShowing()) {
+                javax.swing.SwingUtilities.invokeLater(() -> {
+                    if (amount.isShowing()) { amount.requestFocusInWindow(); }
+                });
+            }
+        });
+        amount.addActionListener(event -> {
+            javax.swing.JRootPane root = javax.swing.SwingUtilities.getRootPane(amount);
+            if (root != null && root.getDefaultButton() != null) { root.getDefaultButton().doClick(); }
+        });
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Borrower", new JLabel(text(loan[3])));
+        addField(fields, "Book", new JLabel(text(loan[2])));
+        addField(fields, "Reason", reason);
+        addField(fields, "Total charge (all " + text(loan[4]) + " copies)", amount);
+        while (canAct() && AppSession.isCurrent(captured)) {
+            if (JOptionPane.showConfirmDialog(this, fields, "Assess fine",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) { return null; }
+            if (!canAct() || !AppSession.isCurrent(captured)) { return null; }
+            try {
+                BigDecimal charge = new BigDecimal(amount.getText().trim()).setScale(2, RoundingMode.UNNECESSARY);
+                if (charge.signum() <= 0 || charge.compareTo(new BigDecimal("99999999.99")) > 0) {
+                    throw new IllegalArgumentException();
+                }
+                return charge;
+            } catch (IllegalArgumentException | ArithmeticException exception) {
+                JOptionPane.showMessageDialog(this, "Enter a positive amount with at most two decimal places, no greater than 99,999,999.99.");
+            }
+        }
+        return null;
+    }
+
+
+    private void assessSelectedFine() {
+        if (!canAct()) { return; }
+        final long loanId = selectedId("Select a loan to assess a fine.");
+        if (loanId < 0) { return; }
+        Object[] loan = selectedRow();
+        JTextField reason = new JTextField(24);
+        reason.setName("reason");
+        JTextField amount = new JTextField(24);
+        amount.setName("amount");
+        JPanel fields = new JPanel(new GridLayout(0, 2, 8, 8));
+        addField(fields, "Loan item", new JLabel(loanId + " - " + text(loan[2])));
+        addField(fields, "Reason", reason);
+        addField(fields, "Amount", amount);
+        while (canAct()) {
+            if (JOptionPane.showConfirmDialog(this, fields, "Assess fine",
+                    JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) { return; }
+            final String enteredReason = reason.getText().trim();
+            final BigDecimal enteredAmount;
+            try {
+                enteredAmount = new BigDecimal(amount.getText().trim()).setScale(2, RoundingMode.UNNECESSARY);
+                if (enteredAmount.signum() <= 0) { throw new IllegalArgumentException(); }
+            } catch (IllegalArgumentException | ArithmeticException error) {
+                JOptionPane.showMessageDialog(this, "Enter a positive amount with at most two decimal places.");
+                continue;
+            }
+            if (enteredReason.isEmpty() || enteredReason.length() > 255) {
+                JOptionPane.showMessageDialog(this, "Enter a reason containing 1 to 255 characters.");
+                continue;
+            }
+            runTask(actor -> repository.assessFine(actor, loanId, enteredReason, enteredAmount), id -> {
+                JOptionPane.showMessageDialog(this, "Fine assessed. Fine ID: " + id);
+                refreshedLoanId = loanId;
+                loadLoans();
+            });
+            return;
+        }
+    }
+
+    /**
+     * This method is called from within the constructor to initialize the form.
+     */
+    // <editor-fold defaultstate="collapsed" desc="Generated Code">//GEN-BEGIN:initComponents
+    private void initComponents() {
+
+        jPanel5 = new javax.swing.JPanel();
+        jLabel9 = new javax.swing.JLabel();
+        jLabel10 = new javax.swing.JLabel();
+        f1 = new javax.swing.JButton();
+        b1 = new javax.swing.JButton();
+        acc2 = new javax.swing.JButton();
+        jLabel11 = new javax.swing.JLabel();
+        jLabel12 = new javax.swing.JLabel();
+        refdata10 = new javax.swing.JButton();
+        s120 = new javax.swing.JButton();
+        bookcat99 = new javax.swing.JButton();
+        oa1 = new javax.swing.JButton();
+        c1 = new javax.swing.JButton();
+        jLabel13 = new javax.swing.JLabel();
+        jPanel6 = new javax.swing.JPanel();
+        jLabel14 = new javax.swing.JLabel();
+        jLabel15 = new javax.swing.JLabel();
+        jLabel16 = new javax.swing.JLabel();
+        jLabel1 = new javax.swing.JLabel();
+        cmb1 = new javax.swing.JComboBox<>();
+        ref0 = new javax.swing.JButton();
+        ins1 = new javax.swing.JButton();
+        assessFine1 = new javax.swing.JButton();
+        jScrollPane2 = new javax.swing.JScrollPane();
+        table6 = new javax.swing.JTable();
+
+        circulationSearchLabel1 = new javax.swing.JLabel();
+        circulationSearch1 = new javax.swing.JTextField();
+        circulationSearchButton1 = new javax.swing.JButton();
+        printBorrowLog1 = new javax.swing.JButton();
+
+        printBorrowerSlip1 = new javax.swing.JButton();
+
+        setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            public void windowOpened(java.awt.event.WindowEvent evt) {
+                formWindowOpened(evt);
+            }
+        });
+        getContentPane().setLayout(new org.netbeans.lib.awtextra.AbsoluteLayout());
+
+        jPanel5.setBackground(new java.awt.Color(0, 0, 102));
+        jPanel5.setLayout(new org.netbeans.lib.awtextra.AbsoluteLayout());
+
+        jLabel9.setFont(new java.awt.Font("Times New Roman", 1, 36)); // NOI18N
+        jLabel9.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel9.setText("SMART LIB");
+        jPanel5.add(jLabel9, new org.netbeans.lib.awtextra.AbsoluteConstraints(12, 35, 210, 49));
+
+        jLabel10.setFont(new java.awt.Font("Times New Roman", 0, 18)); // NOI18N
+        jLabel10.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel10.setText("School Library");
+        jPanel5.add(jLabel10, new org.netbeans.lib.awtextra.AbsoluteConstraints(12, 91, -1, -1));
+
+        f1.setFont(new java.awt.Font("Tahoma", 1, 11)); // NOI18N
+        f1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/fine.png"))); // NOI18N
+        f1.setText("Fines and Payments");
+        f1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                f1ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(f1, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 340, 198, 43));
+
+        b1.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        b1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/archive.png"))); // NOI18N
+        b1.setText("Borrow Request");
+        b1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                b1ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(b1, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 390, 198, 47));
+
+        acc2.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        acc2.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/account.png"))); // NOI18N
+        acc2.setText("My Account");
+        acc2.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                acc2ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(acc2, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 450, 198, 43));
+
+        jLabel11.setFont(new java.awt.Font("Times New Roman", 1, 14)); // NOI18N
+        jLabel11.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel11.setText("Jelina Sarno");
+        jPanel5.add(jLabel11, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 530, 100, 40));
+
+        jLabel12.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel12.setText("Librarian");
+        jPanel5.add(jLabel12, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 566, 60, 20));
+
+        refdata10.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        refdata10.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/requests.png"))); // NOI18N
+        refdata10.setText("Refresh Data");
+        refdata10.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                refdata10ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(refdata10, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 610, 198, 47));
+
+        s120.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        s120.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/logout.png"))); // NOI18N
+        s120.setText("    Sign Out");
+        s120.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                s120ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(s120, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 670, 198, 44));
+
+        bookcat99.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        bookcat99.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/book.png"))); // NOI18N
+        bookcat99.setText("Book Catalog");
+        bookcat99.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                bookcat99ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(bookcat99, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 190, 198, 43));
+
+        oa1.setFont(new java.awt.Font("Tahoma", 1, 12)); // NOI18N
+        oa1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/users.png"))); // NOI18N
+        oa1.setText("Operator Accounts");
+        oa1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                oa1ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(oa1, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 290, 200, 40));
+
+        c1.setFont(new java.awt.Font("Tahoma", 1, 13)); // NOI18N
+        c1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/loans.png"))); // NOI18N
+        c1.setText("Circulation");
+        c1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                c1ActionPerformed(evt);
+            }
+        });
+        jPanel5.add(c1, new org.netbeans.lib.awtextra.AbsoluteConstraints(10, 240, 198, 41));
+
+        getContentPane().add(jPanel5, new org.netbeans.lib.awtextra.AbsoluteConstraints(0, 0, 230, 780));
+
+        jLabel13.setFont(new java.awt.Font("Times New Roman", 1, 18)); // NOI18N
+        jLabel13.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel13.setText("Circulation");
+        getContentPane().add(jLabel13, new org.netbeans.lib.awtextra.AbsoluteConstraints(0, 0, -1, -1));
+
+        jPanel6.setBackground(new java.awt.Color(0, 0, 102));
+
+        jLabel14.setFont(new java.awt.Font("Times New Roman", 1, 24)); // NOI18N
+        jLabel14.setForeground(new java.awt.Color(255, 255, 255));
+        jLabel14.setText("Circulation");
+
+        javax.swing.GroupLayout jPanel6Layout = new javax.swing.GroupLayout(jPanel6);
+        jPanel6.setLayout(jPanel6Layout);
+        jPanel6Layout.setHorizontalGroup(
+            jPanel6Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+            .addGroup(jPanel6Layout.createSequentialGroup()
+                .addContainerGap()
+                .addComponent(jLabel14, javax.swing.GroupLayout.PREFERRED_SIZE, 179, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addContainerGap(759, Short.MAX_VALUE))
+        );
+        jPanel6Layout.setVerticalGroup(
+            jPanel6Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+            .addGroup(jPanel6Layout.createSequentialGroup()
+                .addGap(24, 24, 24)
+                .addComponent(jLabel14)
+                .addContainerGap(23, Short.MAX_VALUE))
+        );
+
+        getContentPane().add(jPanel6, new org.netbeans.lib.awtextra.AbsoluteConstraints(250, 0, 950, -1));
+
+        jLabel15.setFont(new java.awt.Font("Times New Roman", 1, 36)); // NOI18N
+        jLabel15.setText("Circulation desk");
+        getContentPane().add(jLabel15, new org.netbeans.lib.awtextra.AbsoluteConstraints(250, 90, -1, 30));
+
+        jLabel16.setFont(new java.awt.Font("Times New Roman", 0, 14)); // NOI18N
+        jLabel16.setText("Tracks due dates, Outstanding books and completed loans.");
+        getContentPane().add(jLabel16, new org.netbeans.lib.awtextra.AbsoluteConstraints(250, 140, 497, -1));
+
+        jLabel1.setFont(new java.awt.Font("Tahoma", 0, 14)); // NOI18N
+        jLabel1.setText("Show");
+        getContentPane().add(jLabel1, new org.netbeans.lib.awtextra.AbsoluteConstraints(250, 190, 50, 30));
+
+        cmb1.setModel(new javax.swing.DefaultComboBoxModel<>(new String[] { "All loans", "Active loans", "Overdue", "Returned" }));
+        cmb1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                cmb1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(cmb1, new org.netbeans.lib.awtextra.AbsoluteConstraints(290, 190, 150, 30));
+
+        ref0.setFont(new java.awt.Font("Tahoma", 1, 14)); // NOI18N
+        ref0.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/refresh.png"))); // NOI18N
+        ref0.setText("Refresh");
+        ref0.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                ref0ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(ref0, new org.netbeans.lib.awtextra.AbsoluteConstraints(270, 660, 180, 50));
+
+        ins1.setFont(new java.awt.Font("Tahoma", 1, 14)); // NOI18N
+        ins1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/loans.png"))); // NOI18N
+        ins1.setText("Inspect / returned selected");
+        ins1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                ins1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(ins1, new org.netbeans.lib.awtextra.AbsoluteConstraints(490, 660, 280, 50));
+
+        assessFine1.setFont(new java.awt.Font("Tahoma", 1, 14)); // NOI18N
+        assessFine1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/loginpage/fine.png"))); // NOI18N
+        assessFine1.setText("Assess fine");
+        assessFine1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                assessFine1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(assessFine1, new org.netbeans.lib.awtextra.AbsoluteConstraints(800, 660, 250, 50));
+
+        table6.setModel(new javax.swing.table.DefaultTableModel(
+            new Object [][] {
+
+            },
+            new String [] {
+                "Item ID", "Record ID", "Book", "Borrower", "Qty", "Borrowed", "Due", "Returned", "Condition", "Status"
+            }
+        ));
+        table6.getTableHeader().setReorderingAllowed(false);
+        jScrollPane2.setViewportView(table6);
+
+        getContentPane().add(jScrollPane2, new org.netbeans.lib.awtextra.AbsoluteConstraints(250, 240, 940, 400));
+
+
+        circulationSearchLabel1.setText("Search");
+        getContentPane().add(circulationSearchLabel1, new org.netbeans.lib.awtextra.AbsoluteConstraints(470, 190, 65, 30));
+        circulationSearch1.setText("");
+        circulationSearch1.setToolTipText("Search borrower, book, item ID, or record ID");
+        circulationSearch1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                circulationSearch1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(circulationSearch1, new org.netbeans.lib.awtextra.AbsoluteConstraints(535, 190, 315, 30));
+        circulationSearchButton1.setText("Search");
+        circulationSearchButton1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                circulationSearchButton1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(circulationSearchButton1, new org.netbeans.lib.awtextra.AbsoluteConstraints(865, 190, 105, 30));
+        printBorrowLog1.setText("Print borrow log");
+        printBorrowLog1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                printBorrowLog1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(printBorrowLog1, new org.netbeans.lib.awtextra.AbsoluteConstraints(985, 185, 205, 40));
+
+
+        printBorrowerSlip1.setText("Borrower's slip");
+        printBorrowerSlip1.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                printBorrowerSlip1ActionPerformed(evt);
+            }
+        });
+        getContentPane().add(printBorrowerSlip1, new org.netbeans.lib.awtextra.AbsoluteConstraints(985, 135, 205, 40));
+
+        pack();
+    }// </editor-fold>//GEN-END:initComponents
+    private void formWindowOpened(java.awt.event.WindowEvent evt) {//GEN-FIRST:event_formWindowOpened
+        session = AppSession.getUser();
+        if (session == null || !"LIBRARIAN".equals(session.getRole())) {
+            dispose();
+            LOGIN login = new LOGIN();
+            login.setLocationRelativeTo(null);
+            login.setVisible(true);
+            return;
+        }
+        updateLabels();
+        loadLoans();
+    }//GEN-LAST:event_formWindowOpened
+
+    private void f1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_f1ActionPerformed
+        if (!canAct()) { return; }
+        FinesPayments next = new FinesPayments();
+        next.setLocation(getLocation());
+        next.setVisible(true);
+        dispose();
+    }//GEN-LAST:event_f1ActionPerformed
+
+    private void b1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_b1ActionPerformed
+        if (!canAct()) { return; }
+        BorrowRequest3 next = new BorrowRequest3();
+        next.setLocation(getLocation());
+        next.setVisible(true);
+        dispose();
+    }//GEN-LAST:event_b1ActionPerformed
+
+    private void acc2ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_acc2ActionPerformed
+        if (!canAct()) { return; }
+        MyAccount3 next = new MyAccount3();
+        next.setLocation(getLocation());
+        next.setVisible(true);
+        dispose();
+    }//GEN-LAST:event_acc2ActionPerformed
+
+    private void refdata10ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_refdata10ActionPerformed
+        loadLoans();
+    }//GEN-LAST:event_refdata10ActionPerformed
+
+    private void s120ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_s120ActionPerformed
+        signOut();
+    }//GEN-LAST:event_s120ActionPerformed
+
+    private void bookcat99ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_bookcat99ActionPerformed
+        if (!canAct()) { return; }
+        LibrarianDashboard next = new LibrarianDashboard();
+        next.setLocation(getLocation());
+        next.setVisible(true);
+        dispose();
+    }//GEN-LAST:event_bookcat99ActionPerformed
+
+    private void oa1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_oa1ActionPerformed
+        if (!canAct()) { return; }
+        OperatorAccounts next = new OperatorAccounts();
+        next.setLocation(getLocation());
+        next.setVisible(true);
+        dispose();
+    }//GEN-LAST:event_oa1ActionPerformed
+
+    private void c1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_c1ActionPerformed
+        loadLoans();
+    }//GEN-LAST:event_c1ActionPerformed
+
+    private void cmb1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_cmb1ActionPerformed
+        loadLoans();
+    }//GEN-LAST:event_cmb1ActionPerformed
+
+    private void ref0ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_ref0ActionPerformed
+        loadLoans();
+    }//GEN-LAST:event_ref0ActionPerformed
+
+    private void ins1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_ins1ActionPerformed
+        inspectSelectedLoan();
+    }//GEN-LAST:event_ins1ActionPerformed
+
+    private void assessFine1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_assessFine1ActionPerformed
+        assessSelectedFine();
+    }//GEN-LAST:event_assessFine1ActionPerformed
+
+    /**
+     * @param args the command line arguments
+     */
+    public static void main(String args[]) {
+        /* Set the Nimbus look and feel */
+        //<editor-fold defaultstate="collapsed" desc=" Look and feel setting code (optional) ">
+        /* If Nimbus (introduced in Java SE 6) is not available, stay with the default look and feel.
+         * For details see http://download.oracle.com/javase/tutorial/uiswing/lookandfeel/plaf.html 
+         */
+        try {
+            for (javax.swing.UIManager.LookAndFeelInfo info : javax.swing.UIManager.getInstalledLookAndFeels()) {
+                if ("Nimbus".equals(info.getName())) {
+                    javax.swing.UIManager.setLookAndFeel(info.getClassName());
+                    break;
+                }
+            }
+        } catch (ClassNotFoundException ex) {
+            java.util.logging.Logger.getLogger(CirculationDashboard.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+        } catch (InstantiationException ex) {
+            java.util.logging.Logger.getLogger(CirculationDashboard.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+        } catch (IllegalAccessException ex) {
+            java.util.logging.Logger.getLogger(CirculationDashboard.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+        } catch (javax.swing.UnsupportedLookAndFeelException ex) {
+            java.util.logging.Logger.getLogger(CirculationDashboard.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+        }
+        //</editor-fold>
+
+        /* Create and display the form */
+        java.awt.EventQueue.invokeLater(new Runnable() {
+            public void run() {
+                new CirculationDashboard().setVisible(true);
+            }
+        });
+    }
+
+
+    private void circulationSearch1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_circulationSearch1ActionPerformed
+        applyCirculationSearch();
+    }//GEN-LAST:event_circulationSearch1ActionPerformed
+
+    private void circulationSearchButton1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_circulationSearchButton1ActionPerformed
+        applyCirculationSearch();
+    }//GEN-LAST:event_circulationSearchButton1ActionPerformed
+
+    private void printBorrowLog1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_printBorrowLog1ActionPerformed
+        if (canAct()) { LibraryPrintActions.openBorrowLog(this, session); }
+    }//GEN-LAST:event_printBorrowLog1ActionPerformed
+
+    private void printBorrowerSlip1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_printBorrowerSlip1ActionPerformed
+        if (!canAct()) { return; }
+        long loanId = selectedId("Select a loan to print its borrower's slip.");
+        if (loanId >= 0) { LibraryPrintActions.openSavedBorrowerSlip(this, session, loanId); }
+    }//GEN-LAST:event_printBorrowerSlip1ActionPerformed
+
+    // Variables declaration - do not modify//GEN-BEGIN:variables
+    private javax.swing.JButton acc2;
+    private javax.swing.JButton b1;
+    private javax.swing.JButton bookcat99;
+    private javax.swing.JButton c1;
+    private javax.swing.JComboBox<String> cmb1;
+    private javax.swing.JButton f1;
+    private javax.swing.JButton ins1;
+    private javax.swing.JButton assessFine1;
+    private javax.swing.JLabel jLabel1;
+    private javax.swing.JLabel jLabel10;
+    private javax.swing.JLabel jLabel11;
+    private javax.swing.JLabel jLabel12;
+    private javax.swing.JLabel jLabel13;
+    private javax.swing.JLabel jLabel14;
+    private javax.swing.JLabel jLabel15;
+    private javax.swing.JLabel jLabel16;
+    private javax.swing.JLabel jLabel9;
+    private javax.swing.JPanel jPanel5;
+    private javax.swing.JPanel jPanel6;
+    private javax.swing.JScrollPane jScrollPane2;
+    private javax.swing.JButton oa1;
+    private javax.swing.JButton ref0;
+    private javax.swing.JButton refdata10;
+    private javax.swing.JButton s120;
+    private javax.swing.JTable table6;
+    private javax.swing.JLabel circulationSearchLabel1;
+    private javax.swing.JTextField circulationSearch1;
+    private javax.swing.JButton circulationSearchButton1;
+    private javax.swing.JButton printBorrowLog1;
+    private javax.swing.JButton printBorrowerSlip1;
+    // End of variables declaration//GEN-END:variables
+}
+
+
+==============================================================================
+src/OperatorRepository.java
+==============================================================================
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+/** Database operations for library operators. Every call rechecks the actor's live role. */
+public final class OperatorRepository {
+    private static final String LIBRARIAN = "LIBRARIAN";
+    private static final String STAFF = "STAFF";
+    private static final String USER_COLUMNS = "id, username, full_name, role, email, course, year_level, department";
+    private static final BigDecimal MAX_MONEY = new BigDecimal("99999999.99");
+    private static final String INSPECTION_REASONS = "'NEW DAMAGE','DAMAGE','DAMAGED','LOST'";
+
+    public SessionUser currentUser(SessionUser actor) throws SQLException {
+        if (actor == null) return null;
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            SessionUser actual = readUser(connection, actor.getId(), false, true);
+            return actual != null && actual.getRole().equals(actor.getRole())
+                    && operator(actual.getRole()) ? actual : null;
+        }
+    }
+
+    public List<Object[]> findBooks(SessionUser actor, String keyword) throws SQLException {
+        String text = optional(keyword, 255, "Search");
+        String pattern = "%" + text.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        return read(actor, null, connection -> query(connection,
+                "SELECT b.id,b.isbn,b.title,b.author,b.category,b.total_copies,"
+                + "GREATEST(b.total_copies-b.unavailable_copies-COALESCE(a.borrowed,0),0) AS available,"
+                + "LEAST(b.total_copies,b.unavailable_copies+COALESCE(a.borrowed,0)) AS unavailable,b.location,b.copyright_year "
+                + "FROM books b LEFT JOIN (SELECT book_id,SUM(quantity) AS borrowed FROM loans "
+                + "WHERE returned_at IS NULL GROUP BY book_id) a ON a.book_id=b.id WHERE b.archived=0 AND "
+                + "(?='' OR b.title LIKE ? ESCAPE '!' OR b.author LIKE ? ESCAPE '!' OR b.isbn LIKE ? ESCAPE '!' "
+                + "OR b.category LIKE ? ESCAPE '!' OR b.location LIKE ? ESCAPE '!') ORDER BY b.title,b.id",
+                text, pattern, pattern, pattern, pattern, pattern));
+    }
+
+    public Object[] findBook(SessionUser actor, long id) throws SQLException {
+        return read(actor, null, connection -> first(query(connection,
+                "SELECT id,isbn,title,author,category,total_copies,unavailable_copies,location,location_id,copyright_year "
+                + "FROM books WHERE id=? AND archived=0", id)));
+    }
+
+    /** Fresh active-title details: ID, ISBN, Title, Author, Category, Total,
+     * Available, Unavailable, Location, Copyright year. The saved-stock edit API above is separate. */
+    public Object[] findBookDetails(SessionUser actor, long bookId) throws SQLException {
+        return read(actor, null, connection -> first(query(connection,
+                "SELECT b.id,b.isbn,b.title,b.author,b.category,b.total_copies,"
+                + "GREATEST(b.total_copies-b.unavailable_copies-COALESCE(a.borrowed,0),0) AS available,"
+                + "LEAST(b.total_copies,b.unavailable_copies+COALESCE(a.borrowed,0)) AS unavailable,b.location,b.copyright_year "
+                + "FROM books b LEFT JOIN (SELECT book_id,SUM(quantity) AS borrowed FROM loans "
+                + "WHERE returned_at IS NULL GROUP BY book_id) a ON a.book_id=b.id "
+                + "WHERE b.id=? AND b.archived=0", bookId)));
+    }
+
+    /** Selected-title circulation history for authorized operators. Columns:
+     * Item ID, Record ID, Borrower, Role, Qty, Borrowed, Due, Returned, Condition, Status. */
+    public List<Object[]> findBookBorrowLog(SessionUser actor, long bookId) throws SQLException {
+        return read(actor, null, connection -> query(connection,
+                "SELECT l.id,l.record_id,u.full_name,u.role,l.quantity,l.borrowed_at,l.due_at,"
+                + "l.returned_at,l.book_condition,CASE WHEN l.returned_at IS NOT NULL THEN 'Returned' "
+                + "WHEN l.due_at<CURRENT_TIMESTAMP THEN 'Overdue' ELSE 'Active' END AS status "
+                + "FROM loans l JOIN users u ON u.id=l.user_id WHERE l.book_id=? "
+                + "AND u.role IN ('STUDENT','FACULTY') ORDER BY l.borrowed_at DESC,l.id DESC", bookId));
+    }
+
+    public long addBook(SessionUser actor, String isbn, String title, String author, String category,
+            int total, int unavailable, String location) throws SQLException {
+        return addBook(actor, isbn, title, author, category, total, unavailable, location, null);
+    }
+
+    /** Unknown copyright years stay null; no historical metadata is invented. */
+    public long addBook(SessionUser actor, String isbn, String title, String author, String category,
+            int total, int unavailable, String location, Integer copyrightYear) throws SQLException {
+        final BookInput input = bookInput(isbn, title, author, category, total, unavailable, location);
+        final Integer year = copyrightYear(copyrightYear);
+        return write(actor, LIBRARIAN, connection -> insert(connection,
+                "INSERT INTO books (isbn,title,author,category,total_copies,unavailable_copies,location,copyright_year) VALUES (?,?,?,?,?,?,?,?)",
+                input.isbn, input.title, input.author, input.category, total, unavailable, input.location, year));
+    }
+
+    /** Legacy callers that do not supply a year preserve the saved value. */
+    public void editBook(SessionUser actor, long id, String isbn, String title, String author,
+            String category, int total, int unavailable, String location) throws SQLException {
+        editBookInput(actor, id, isbn, title, author, category, total, unavailable, location, null, false);
+    }
+
+    public void editBook(SessionUser actor, long id, String isbn, String title, String author,
+            String category, int total, int unavailable, String location, Integer copyrightYear) throws SQLException {
+        editBookInput(actor, id, isbn, title, author, category, total, unavailable, location,
+                copyrightYear(copyrightYear), true);
+    }
+
+    private void editBookInput(SessionUser actor, long id, String isbn, String title, String author,
+            String category, int total, int unavailable, String location, Integer year, boolean updateYear) throws SQLException {
+        final BookInput input = bookInput(isbn, title, author, category, total, unavailable, location);
+        write(actor, LIBRARIAN, connection -> {
+            BookState existing = lockBook(connection, id);
+            requireActiveBook(existing);
+            long borrowed = borrowed(connection, id);
+            if ((long) unavailable + borrowed > total) {
+                throw problem("Total copies must cover unavailable copies and all outstanding loans (" + borrowed + ").");
+            }
+            Long locationId = input.location.equals(existing.location) ? existing.locationId : null;
+            if (updateYear) {
+                update(connection, "UPDATE books SET isbn=?,title=?,author=?,category=?,total_copies=?,"
+                        + "unavailable_copies=?,location=?,location_id=?,copyright_year=? WHERE id=?",
+                        input.isbn, input.title, input.author, input.category, total, unavailable, input.location, locationId, year, id);
+            } else {
+                update(connection, "UPDATE books SET isbn=?,title=?,author=?,category=?,total_copies=?,"
+                        + "unavailable_copies=?,location=?,location_id=? WHERE id=?",
+                        input.isbn, input.title, input.author, input.category, total, unavailable, input.location, locationId, id);
+            }
+            return null;
+        });
+    }
+
+    public void archiveBook(SessionUser actor, long id) throws SQLException {
+        write(actor, LIBRARIAN, connection -> {
+            BookState book = lockBook(connection, id);
+            requireActiveBook(book);
+            if (borrowed(connection, id) != 0) throw problem("Return all outstanding copies before archiving this book.");
+            if (count(connection, "SELECT COUNT(*) FROM borrow_requests WHERE book_id=? AND status='PENDING'", id) != 0) {
+                throw problem("Review or cancel pending requests before archiving this book.");
+            }
+            update(connection, "UPDATE books SET archived=1 WHERE id=?", id);
+            return null;
+        });
+    }
+
+    public List<Object[]> findBorrowers(SessionUser actor) throws SQLException {
+        return read(actor, null, connection -> query(connection,
+                "SELECT id,full_name,username,role,'ACTIVE' AS status FROM users "
+                + "WHERE active=1 AND role IN ('STUDENT','FACULTY') ORDER BY full_name,id"));
+    }
+
+    public List<Object[]> findAccounts(SessionUser actor, boolean operators) throws SQLException {
+        return read(actor, operators ? LIBRARIAN : STAFF, connection -> query(connection,
+                "SELECT id,full_name,username,role,CASE WHEN active=1 THEN 'ACTIVE' ELSE 'INACTIVE' END AS status "
+                + "FROM users WHERE role IN " + (operators ? "('LIBRARIAN','STAFF')" : "('STUDENT','FACULTY')")
+                + " ORDER BY full_name,id"));
+    }
+
+    public long createUser(SessionUser actor, String username, char[] password, String fullName,
+            String role, String email, String course, Integer yearLevel, String department) throws SQLException {
+        final String login = required(username, 64, "Username");
+        if (login.matches("(?s).*\\s.*")) throw problem("Username cannot contain spaces.");
+        final String selectedRole = required(role, 20, "Role").toUpperCase(Locale.ROOT);
+        final boolean operatorAccount = operator(selectedRole);
+        if (!operatorAccount && !borrower(selectedRole)) throw problem("Choose a valid account role.");
+        final ProfileInput profile = profileInput(fullName, email, course, yearLevel, department);
+        if (password == null || password.length < 8 || password.length > 256) {
+            throw problem("Passwords must contain 8 to 256 characters.");
+        }
+        // Keep the caller's buffer independent of background hashing and never retain it.
+        final char[] passwordCopy = Arrays.copyOf(password, password.length);
+        try {
+            return write(actor, operatorAccount ? LIBRARIAN : STAFF, connection -> {
+                String encoded = PasswordHasher.hash(passwordCopy);
+                return insert(connection, "INSERT INTO users (username,password_hash,full_name,role,email,course,year_level,department) "
+                        + "VALUES (?,?,?,?,?,?,?,?)", login, encoded, profile.name, selectedRole,
+                        nullable(profile.email), "STUDENT".equals(selectedRole) ? nullable(profile.course) : null,
+                        "STUDENT".equals(selectedRole) ? profile.year : null,
+                        !"STUDENT".equals(selectedRole) ? nullable(profile.department) : null);
+            });
+        } finally {
+            Arrays.fill(passwordCopy, '\0');
+        }
+    }
+
+    public void setUserActive(SessionUser actor, long userId, boolean active, boolean operators) throws SQLException {
+        write(actor, operators ? LIBRARIAN : STAFF, connection -> {
+            if (!active && actor.getId() == userId) throw problem("You cannot deactivate your own account.");
+            // Lock all librarian identities before checking the final-active-librarian invariant.
+            if (operators && !active) query(connection, "SELECT id FROM users WHERE role='LIBRARIAN' ORDER BY id FOR UPDATE");
+            SessionUser target = readUser(connection, userId, true, false);
+            if (target == null) throw problem("The selected account no longer exists.");
+            if (operators != operator(target.getRole())) throw problem("The selected account is outside this account-management page.");
+            if (!operators && !borrower(target.getRole())) throw problem("Only student and faculty accounts can be managed here.");
+            if (!active && LIBRARIAN.equals(target.getRole())) {
+                long remaining = count(connection, "SELECT COUNT(*) FROM users WHERE role='LIBRARIAN' AND active=1 AND id<>?", userId);
+                if (remaining == 0) throw problem("Keep at least one active librarian account.");
+            }
+            update(connection, "UPDATE users SET active=? WHERE id=?", active, userId);
+            return null;
+        });
+    }
+
+    public void editBorrower(SessionUser actor, long userId, String fullName, String email,
+            String course, Integer yearLevel, String department) throws SQLException {
+        final ProfileInput profile = profileInput(fullName, email, course, yearLevel, department);
+        write(actor, STAFF, connection -> {
+            SessionUser target = readUser(connection, userId, true, false);
+            if (target == null || !borrower(target.getRole())) throw problem("Select a student or faculty account to edit.");
+            update(connection, "UPDATE users SET full_name=?,email=?,course=?,year_level=?,department=? WHERE id=?",
+                    profile.name, nullable(profile.email),
+                    "STUDENT".equals(target.getRole()) ? nullable(profile.course) : target.getCourse(),
+                    "STUDENT".equals(target.getRole()) ? profile.year : target.getYearLevel(),
+                    "FACULTY".equals(target.getRole()) ? nullable(profile.department) : target.getDepartment(), userId);
+            return null;
+        });
+    }
+
+    public SessionUser findUser(SessionUser actor, long id) throws SQLException {
+        return read(actor, null, connection -> {
+            SessionUser target = readUser(connection, id, false, false);
+            if (target != null && STAFF.equals(actor.getRole()) && operator(target.getRole()) && id != actor.getId()) {
+                throw problem("Staff can view borrower accounts and their own operator profile.");
+            }
+            return target;
+        });
+    }
+
+    public List<Object[]> findLoans(SessionUser actor, String filter) throws SQLException {
+        final String condition = loanCondition(filter);
+        return read(actor, null, connection -> query(connection,
+                "SELECT l.id,l.record_id,b.title,u.full_name,l.quantity,l.borrowed_at,l.due_at,l.returned_at,l.book_condition,"
+                + "CASE WHEN l.returned_at IS NOT NULL THEN 'Returned' WHEN l.due_at<CURRENT_TIMESTAMP THEN 'Overdue' "
+                + "ELSE 'Active' END AS status FROM loans l JOIN books b ON b.id=l.book_id JOIN users u ON u.id=l.user_id "
+                + "WHERE u.role IN ('STUDENT','FACULTY')" + condition + " ORDER BY l.borrowed_at DESC,l.id DESC"));
+    }
+
+    /** Fresh librarian inspection row: the ten circulation columns followed by
+     * an existing standard damage/loss fine ID and amount (both null when absent).
+     * Historical staff-returned loans remain assessable without returning again. */
+    public Object[] findInspectionForAssessment(SessionUser actor, long loanId) throws SQLException {
+        return read(actor, LIBRARIAN, connection -> first(query(connection,
+                "SELECT l.id,l.record_id,b.title,u.full_name,l.quantity,l.borrowed_at,l.due_at,l.returned_at,l.book_condition,"
+                + "CASE WHEN l.returned_at IS NOT NULL THEN 'Returned' WHEN l.due_at<CURRENT_TIMESTAMP THEN 'Overdue' "
+                + "ELSE 'Active' END AS status,f.id,f.amount "
+                + "FROM loans l JOIN books b ON b.id=l.book_id JOIN users u ON u.id=l.user_id "
+                + "LEFT JOIN fines f ON f.id=(SELECT MIN(existing.id) FROM fines existing "
+                + "WHERE existing.loan_id=l.id AND UPPER(TRIM(existing.reason)) IN (" + INSPECTION_REASONS + ")) "
+                + "WHERE l.id=? AND u.role IN ('STUDENT','FACULTY')", loanId)));
+    }
+
+    public long issueBook(SessionUser actor, long bookId, long borrowerId, int quantity,
+            LocalDate dueDate) throws SQLException {
+        if (quantity < 1) throw problem("Quantity must be greater than zero.");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            BookState book = lockBook(connection, bookId);
+            requireActiveBook(book);
+            requireBorrower(connection, borrowerId, true);
+            requireStock(connection, book, quantity);
+            return insertLoan(connection, actor.getId(), bookId, borrowerId, quantity, dueDate);
+        });
+    }
+
+    /** Issue one or two distinct titles in one atomic checkout and borrower slip. */
+    public long[] issueBooks(SessionUser actor, long[] bookIds, int[] quantities, long borrowerId,
+            LocalDate dueDate) throws SQLException {
+        final long[] selected = copySelection(bookIds, "books");
+        final int[] requested = quantities == null ? null : quantities.clone();
+        if (requested == null || requested.length != selected.length) throw problem("Enter one quantity for each selected book.");
+        for (int quantity : requested) if (quantity < 1) throw problem("Quantities must be positive whole numbers.");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            long[] sorted = selected.clone();
+            Arrays.sort(sorted);
+            for (long id : sorted) requireActiveBook(lockBook(connection, id));
+            requireBorrower(connection, borrowerId, true);
+            for (int index = 0; index < selected.length; index++) {
+                requireStock(connection, lockBook(connection, selected[index]), requested[index]);
+            }
+            String recordId = UUID.randomUUID().toString();
+            Timestamp borrowedAt = currentTimestamp(connection);
+            long[] ids = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                ids[index] = insertLoan(connection, actor.getId(), selected[index], borrowerId,
+                        requested[index], dueDate, recordId, borrowedAt);
+            }
+            return ids;
+        });
+    }
+
+    /** Validate a small selection before opening a transaction. */
+    private static long[] copySelection(long[] ids, String caption) throws SQLException {
+        if (ids == null || ids.length < 1 || ids.length > 2) throw problem("Select one or two different " + caption + ".");
+        long[] result = ids.clone();
+        for (int index = 0; index < result.length; index++) {
+            if (result[index] < 1) throw problem("Select saved " + caption + ".");
+            if (index > 0 && result[index] == result[0]) throw problem("Select two different " + caption + ".");
+        }
+        return result;
+    }
+
+    /** Both active operator roles can inspect and record a whole-loan return. */
+    public void returnLoan(SessionUser actor, long loanId, String condition) throws SQLException {
+        final String returnedCondition = required(condition, 120, "Return condition");
+        if (!Arrays.asList("Good", "Damaged", "Lost").contains(returnedCondition)) {
+            throw problem("Choose Good, Damaged, or Lost as the return condition.");
+        }
+        write(actor, null, connection -> {
+            Object[] reference = first(query(connection, "SELECT book_id FROM loans WHERE id=?", loanId));
+            if (reference == null) throw problem("The selected loan no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            Object[] loan = first(query(connection,
+                    "SELECT book_id,quantity,returned_at FROM loans WHERE id=? FOR UPDATE", loanId));
+            if (loan == null || ((Number) loan[0]).longValue() != bookId) throw problem("The loan changed. Refresh the loans list.");
+            if (loan[2] != null) throw problem("This loan has already been returned.");
+            int quantity = ((Number) loan[1]).intValue();
+            long outstanding = borrowed(connection, bookId);
+            long unavailable = book.unavailable + ("Good".equals(returnedCondition) ? 0L : quantity);
+            if (unavailable + outstanding - quantity > book.total || unavailable > book.total) {
+                throw problem("The book's inventory is inconsistent. Correct its stock before recording this return.");
+            }
+            update(connection, "UPDATE loans SET returned_at=CURRENT_TIMESTAMP,returned_by=?,book_condition=? "
+                    + "WHERE id=? AND returned_at IS NULL", actor.getId(), returnedCondition, loanId);
+            if (!"Good".equals(returnedCondition)) {
+                update(connection, "UPDATE books SET unavailable_copies=? WHERE id=?", unavailable, bookId);
+            }
+            return null;
+        });
+    }
+
+    /** A librarian's damage/loss inspection records its whole-loan return and
+     * assessment in the same transaction. Staff inspection stays separate. */
+    public void returnLoanWithDamageCharge(SessionUser actor, long loanId, String condition,
+            BigDecimal damageAmount) throws SQLException {
+        saveInspectionAssessment(actor, loanId, condition, damageAmount, false);
+    }
+
+    /** Assess a confirmed damage/loss inspection. A matching prior staff return
+     * receives only a fine; its return author/time and inventory remain intact. */
+    public long assessInspectionFine(SessionUser actor, long loanId, String condition,
+            BigDecimal amount) throws SQLException {
+        final String selected = inspectionCondition(condition);
+        if ("Good".equals(selected)) throw problem("Good as New / No Damage does not require an inspection fine.");
+        return saveInspectionAssessment(actor, loanId, selected, amount, true);
+    }
+
+    private long saveInspectionAssessment(SessionUser actor, long loanId, String condition,
+            BigDecimal amount, boolean allowReturned) throws SQLException {
+        final String returnedCondition = inspectionCondition(condition);
+        final BigDecimal charge;
+        if (!"Good".equals(returnedCondition)) charge = money(amount);
+        else {
+            if (amount != null && amount.signum() != 0) throw problem("Good as New / No Damage returns do not have a damage charge.");
+            charge = null;
+        }
+        return write(actor, LIBRARIAN, connection -> {
+            Object[] reference = first(query(connection, "SELECT book_id FROM loans WHERE id=?", loanId));
+            if (reference == null) throw problem("The selected loan no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            Object[] loan = first(query(connection,
+                    "SELECT l.book_id,l.quantity,l.returned_at,u.role,l.book_condition FROM loans l JOIN users u ON u.id=l.user_id "
+                    + "WHERE l.id=? FOR UPDATE", loanId));
+            if (loan == null || ((Number) loan[0]).longValue() != bookId) throw problem("The loan changed. Refresh the list.");
+            if (!borrower((String) loan[3])) throw problem("Select a student or faculty loan.");
+            if (loan[2] != null) {
+                if (!allowReturned) throw problem("This loan has already been returned.");
+                String recordedCondition = inspectionCondition((String) loan[4]);
+                if ("Good".equals(recordedCondition) || !recordedCondition.equals(returnedCondition)) {
+                    throw problem("The saved return condition has changed or has no damage. Refresh the loan before assessing it.");
+                }
+            }
+            if (charge != null) requireNoInspectionFine(connection, loanId);
+            if (loan[2] == null) {
+                int quantity = ((Number) loan[1]).intValue();
+                long outstanding = borrowed(connection, bookId);
+                long unavailable = book.unavailable + (charge == null ? 0L : quantity);
+                if (unavailable + outstanding - quantity > book.total || unavailable > book.total) {
+                    throw problem("The book's inventory is inconsistent. Correct its stock before recording this return.");
+                }
+                update(connection, "UPDATE loans SET returned_at=CURRENT_TIMESTAMP,returned_by=?,book_condition=? "
+                        + "WHERE id=? AND returned_at IS NULL", actor.getId(), returnedCondition, loanId);
+                if (charge != null) update(connection, "UPDATE books SET unavailable_copies=? WHERE id=?", unavailable, bookId);
+            }
+            if (charge != null) {
+                return insert(connection, "INSERT INTO fines (loan_id,reason,amount,assessed_by) VALUES (?,?,?,?)",
+                        loanId, "Lost".equals(returnedCondition) ? "Lost" : "New Damage", charge, actor.getId());
+            }
+            return 0L;
+        });
+    }
+
+    private static String inspectionCondition(String condition) throws SQLException {
+        String entered = required(condition, 120, "Return condition").toUpperCase(Locale.ROOT);
+        if (Arrays.asList("GOOD AS NEW / NO DAMAGE", "NO DAMAGE", "GOOD AS NEW", "GOOD").contains(entered)) return "Good";
+        if (Arrays.asList("NEW DAMAGE", "DAMAGE", "DAMAGED").contains(entered)) return "Damaged";
+        if ("LOST".equals(entered)) return "Lost";
+        throw problem("Choose Good as New / No Damage, Damaged, or Lost.");
+    }
+
+    private static boolean inspectionReason(String reason) {
+        return Arrays.asList("NEW DAMAGE", "DAMAGE", "DAMAGED", "LOST").contains(reason.trim().toUpperCase(Locale.ROOT));
+    }
+
+    /** Call only while holding this loan's FOR UPDATE lock. */
+    private static void requireNoInspectionFine(Connection connection, long loanId) throws SQLException {
+        Object[] existing = first(query(connection, "SELECT id FROM fines WHERE loan_id=? AND UPPER(TRIM(reason)) IN ("
+                + INSPECTION_REASONS + ") ORDER BY id LIMIT 1", loanId));
+        if (existing != null) throw problem("This loan already has a damage/loss assessment (Fine ID: " + existing[0]
+                + "). Refresh its existing fine instead of charging it again.");
+    }
+
+    public List<Object[]> findRequests(SessionUser actor) throws SQLException {
+        return read(actor, LIBRARIAN, connection -> query(connection,
+                "SELECT r.id,b.title,u.full_name,r.requested_at,r.status,r.notes,r.quantity FROM borrow_requests r "
+                + "JOIN books b ON b.id=r.book_id JOIN users u ON u.id=r.user_id ORDER BY r.requested_at DESC,r.id DESC"));
+    }
+
+    public long approveRequest(SessionUser actor, long requestId, LocalDate dueDate, String note) throws SQLException {
+        final String reviewNote = optional(note, 255, "Review note");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            Object[] reference = first(query(connection, "SELECT book_id FROM borrow_requests WHERE id=?", requestId));
+            if (reference == null) throw problem("The selected request no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            requireActiveBook(book);
+            Object[] request = first(query(connection,
+                    "SELECT book_id,user_id,status,quantity FROM borrow_requests WHERE id=? FOR UPDATE", requestId));
+            if (request == null || ((Number) request[0]).longValue() != bookId) throw problem("The request changed. Refresh the list.");
+            if (!"PENDING".equals(request[2])) throw problem("Only pending requests can be approved.");
+            long borrowerId = ((Number) request[1]).longValue();
+            requireBorrower(connection, borrowerId, true);
+            int quantity = ((Number) request[3]).intValue();
+            if (quantity < 1) throw problem("The requested quantity must be a positive whole number. Refresh the request list.");
+            requireStock(connection, book, quantity);
+            long loanId = insertLoan(connection, actor.getId(), bookId, borrowerId, quantity, dueDate);
+            update(connection, "UPDATE borrow_requests SET status='APPROVED',notes=?,reviewed_by=?,"
+                    + "reviewed_at=CURRENT_TIMESTAMP,loan_id=? WHERE id=? AND status='PENDING'",
+                    nullable(reviewNote), actor.getId(), loanId, requestId);
+            return loanId;
+        });
+    }
+
+    /** Approve one or two pending titles for one borrower as a single checkout. */
+    public long[] approveRequests(SessionUser actor, long[] requestIds, LocalDate dueDate, String note) throws SQLException {
+        final long[] selected = copySelection(requestIds, "requests");
+        final String reviewNote = optional(note, 255, "Review note");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            long[] bookIds = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                Object[] reference = first(query(connection, "SELECT book_id FROM borrow_requests WHERE id=?", selected[index]));
+                if (reference == null) throw problem("A selected request no longer exists.");
+                bookIds[index] = ((Number) reference[0]).longValue();
+            }
+            if (bookIds.length > 1 && bookIds[0] == bookIds[1]) throw problem("Select requests for two different books.");
+            long[] sortedBooks = bookIds.clone();
+            Arrays.sort(sortedBooks);
+            for (long bookId : sortedBooks) requireActiveBook(lockBook(connection, bookId));
+            long[] sortedRequests = selected.clone();
+            Arrays.sort(sortedRequests);
+            for (long requestId : sortedRequests) query(connection, "SELECT id FROM borrow_requests WHERE id=? FOR UPDATE", requestId);
+            int[] quantities = new int[selected.length];
+            long borrowerId = -1;
+            for (int index = 0; index < selected.length; index++) {
+                Object[] request = first(query(connection,
+                        "SELECT book_id,user_id,status,quantity FROM borrow_requests WHERE id=?", selected[index]));
+                if (request == null || ((Number) request[0]).longValue() != bookIds[index]) throw problem("A selected request changed. Refresh the list.");
+                if (!"PENDING".equals(request[2])) throw problem("All selected requests must still be pending. Nothing was released.");
+                long userId = ((Number) request[1]).longValue();
+                if (borrowerId < 0) borrowerId = userId;
+                else if (borrowerId != userId) throw problem("Select requests belonging to the same borrower.");
+                quantities[index] = ((Number) request[3]).intValue();
+                if (quantities[index] < 1) throw problem("All requested quantities must be positive whole numbers.");
+            }
+            requireBorrower(connection, borrowerId, true);
+            for (int index = 0; index < selected.length; index++) {
+                requireStock(connection, lockBook(connection, bookIds[index]), quantities[index]);
+            }
+            String recordId = UUID.randomUUID().toString();
+            Timestamp borrowedAt = currentTimestamp(connection);
+            long[] loans = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                loans[index] = insertLoan(connection, actor.getId(), bookIds[index], borrowerId,
+                        quantities[index], dueDate, recordId, borrowedAt);
+                update(connection, "UPDATE borrow_requests SET status='APPROVED',notes=?,reviewed_by=?,"
+                        + "reviewed_at=CURRENT_TIMESTAMP,loan_id=? WHERE id=? AND status='PENDING'",
+                        nullable(reviewNote), actor.getId(), loans[index], selected[index]);
+            }
+            return loans;
+        });
+    }
+
+    public void rejectRequest(SessionUser actor, long requestId, String note) throws SQLException {
+        final String reviewNote = optional(note, 255, "Review note");
+        write(actor, LIBRARIAN, connection -> {
+            Object[] request = first(query(connection, "SELECT status FROM borrow_requests WHERE id=? FOR UPDATE", requestId));
+            if (request == null) throw problem("The selected request no longer exists.");
+            if (!"PENDING".equals(request[0])) throw problem("Only pending requests can be rejected.");
+            update(connection, "UPDATE borrow_requests SET status='REJECTED',notes=?,reviewed_by=?,"
+                    + "reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING'",
+                    nullable(reviewNote), actor.getId(), requestId);
+            return null;
+        });
+    }
+
+    public List<Object[]> findFines(SessionUser actor) throws SQLException {
+        return read(actor, null, connection -> query(connection,
+                "SELECT f.id,l.id,b.title,u.full_name,f.reason,f.amount,"
+                + "CASE WHEN f.paid_amount>=f.amount THEN 'Paid' WHEN f.paid_amount>0 THEN 'Partially paid' ELSE 'Unpaid' END AS status,"
+                + "f.assessed_at,f.paid_amount,GREATEST(f.amount-f.paid_amount,0) AS balance "
+                + "FROM fines f JOIN loans l ON l.id=f.loan_id JOIN books b ON b.id=l.book_id "
+                + "JOIN users u ON u.id=l.user_id ORDER BY f.assessed_at DESC,f.id DESC"));
+    }
+
+    public long assessFine(SessionUser actor, long loanId, String reason, BigDecimal amount) throws SQLException {
+        final String explanation = required(reason, 255, "Fine type/reason");
+        final BigDecimal value = money(amount);
+        return write(actor, LIBRARIAN, connection -> {
+            Object[] loan = first(query(connection,
+                    "SELECT l.id FROM loans l JOIN users u ON u.id=l.user_id "
+                    + "WHERE l.id=? AND u.role IN ('STUDENT','FACULTY') FOR UPDATE", loanId));
+            if (loan == null) throw problem("Select a valid borrower loan to assess a fine.");
+            if (inspectionReason(explanation)) requireNoInspectionFine(connection, loanId);
+            return insert(connection, "INSERT INTO fines (loan_id,reason,amount,assessed_by) VALUES (?,?,?,?)",
+                    loanId, explanation, value, actor.getId());
+        });
+    }
+
+    /** Librarians and staff can record payments; row locking protects the balance. */
+    public long recordPayment(SessionUser actor, long fineId, BigDecimal amount, String reference) throws SQLException {
+        final BigDecimal value = money(amount);
+        final String paymentReference = optional(reference, 120, "Payment reference");
+        return write(actor, null, connection -> {
+            Object[] fine = first(query(connection, "SELECT amount,paid_amount FROM fines WHERE id=? FOR UPDATE", fineId));
+            if (fine == null) throw problem("The selected fine no longer exists.");
+            BigDecimal total = (BigDecimal) fine[0];
+            BigDecimal paid = (BigDecimal) fine[1];
+            BigDecimal remaining = total.subtract(paid);
+            if (value.compareTo(remaining) > 0) throw problem("Payment cannot exceed the remaining balance of " + remaining.toPlainString() + ".");
+            long receipt = insert(connection,
+                    "INSERT INTO fine_payments (fine_id,amount,reference,recorded_by) VALUES (?,?,?,?)",
+                    fineId, value, nullable(paymentReference), actor.getId());
+            update(connection, "UPDATE fines SET paid_amount=? WHERE id=?", paid.add(value), fineId);
+            return receipt;
+        });
+    }
+
+    public List<Object[]> findLocations(SessionUser actor, boolean activeOnly) throws SQLException {
+        return read(actor, null, connection -> query(connection,
+                "SELECT id,cabinet,location,shelf,CASE WHEN archived=0 THEN 'ACTIVE' ELSE 'ARCHIVED' END AS status "
+                + "FROM book_locations" + (activeOnly ? " WHERE archived=0" : "") + " ORDER BY cabinet,location,shelf,id"));
+    }
+
+    public long addLocation(SessionUser actor, String cabinet, String location, String shelf) throws SQLException {
+        final String cabinetValue = required(cabinet, 120, "Cabinet");
+        final String locationValue = required(location, 180, "Location");
+        final String shelfValue = required(shelf, 120, "Shelf");
+        locationDisplay(cabinetValue, locationValue, shelfValue);
+        return write(actor, STAFF, connection -> insert(connection,
+                "INSERT INTO book_locations (cabinet,location,shelf,updated_by) VALUES (?,?,?,?)",
+                cabinetValue, locationValue, shelfValue, actor.getId()));
+    }
+
+    public void editLocation(SessionUser actor, long id, String cabinet, String location, String shelf) throws SQLException {
+        final String cabinetValue = required(cabinet, 120, "Cabinet");
+        final String locationValue = required(location, 180, "Location");
+        final String shelfValue = required(shelf, 120, "Shelf");
+        final String display = locationDisplay(cabinetValue, locationValue, shelfValue);
+        write(actor, STAFF, connection -> {
+            lockLocation(connection, id);
+            update(connection, "UPDATE book_locations SET cabinet=?,location=?,shelf=?,updated_by=? WHERE id=?",
+                    cabinetValue, locationValue, shelfValue, actor.getId(), id);
+            update(connection, "UPDATE books SET location=? WHERE location_id=?", display, id);
+            return null;
+        });
+    }
+
+    public void archiveLocation(SessionUser actor, long id) throws SQLException {
+        write(actor, STAFF, connection -> {
+            lockLocation(connection, id);
+            if (count(connection, "SELECT COUNT(*) FROM books WHERE location_id=? AND archived=0", id) != 0) {
+                throw problem("Move active books to another location before archiving this location.");
+            }
+            update(connection, "UPDATE book_locations SET archived=1,updated_by=? WHERE id=?", actor.getId(), id);
+            return null;
+        });
+    }
+
+    public void assignLocation(SessionUser actor, long bookId, long locationId) throws SQLException {
+        write(actor, STAFF, connection -> {
+            Object[] location = lockLocation(connection, locationId);
+            BookState book = lockBook(connection, bookId);
+            requireActiveBook(book);
+            String display = locationDisplay((String) location[0], (String) location[1], (String) location[2]);
+            update(connection, "UPDATE books SET location_id=?,location=? WHERE id=?", locationId, display, bookId);
+            return null;
+        });
+    }
+
+    public List<Object[]> findFilers(SessionUser actor) throws SQLException {
+        return read(actor, STAFF, connection -> query(connection,
+                "SELECT id,label,record_type,location,description,managed_by,"
+                + "CASE WHEN archived=0 THEN 'ACTIVE' ELSE 'ARCHIVED' END AS status "
+                + "FROM filing_cabinets ORDER BY label,id"));
+    }
+
+    public long addFiler(SessionUser actor, String label, String recordType, String location,
+            String description, String managedBy) throws SQLException {
+        final FilerInput input = filerInput(label, recordType, location, description, managedBy);
+        return write(actor, STAFF, connection -> insert(connection,
+                "INSERT INTO filing_cabinets (label,record_type,location,description,managed_by,updated_by) VALUES (?,?,?,?,?,?)",
+                input.label, input.recordType, input.location, nullable(input.description), input.managedBy, actor.getId()));
+    }
+
+    public void editFiler(SessionUser actor, long id, String label, String recordType, String location,
+            String description, String managedBy) throws SQLException {
+        final FilerInput input = filerInput(label, recordType, location, description, managedBy);
+        write(actor, STAFF, connection -> {
+            Object[] filer = first(query(connection, "SELECT archived FROM filing_cabinets WHERE id=? FOR UPDATE", id));
+            if (filer == null || truth(filer[0])) throw problem("Select an active filing cabinet to edit.");
+            update(connection, "UPDATE filing_cabinets SET label=?,record_type=?,location=?,description=?,managed_by=?,updated_by=? WHERE id=?",
+                    input.label, input.recordType, input.location, nullable(input.description), input.managedBy, actor.getId(), id);
+            return null;
+        });
+    }
+
+    public void archiveFiler(SessionUser actor, long id) throws SQLException {
+        write(actor, STAFF, connection -> {
+            Object[] filer = first(query(connection, "SELECT archived FROM filing_cabinets WHERE id=? FOR UPDATE", id));
+            if (filer == null || truth(filer[0])) throw problem("Select an active filing cabinet to archive.");
+            update(connection, "UPDATE filing_cabinets SET archived=1,updated_by=? WHERE id=?", actor.getId(), id);
+            return null;
+        });
+    }
+
+    private <T> T read(SessionUser actor, String role, SqlWork<T> work) throws SQLException {
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            requireActor(connection, actor, role, false);
+            return work.run(connection);
+        } catch (SQLException exception) {
+            throw readable(exception);
+        }
+    }
+
+    private <T> T write(SessionUser actor, String role, SqlWork<T> work) throws SQLException {
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            connection.setAutoCommit(false);
+            try {
+                requireActor(connection, actor, role, true);
+                T result = work.run(connection);
+                connection.commit();
+                return result;
+            } catch (SQLException exception) {
+                try { connection.rollback(); } catch (SQLException rollback) { exception.addSuppressed(rollback); }
+                throw readable(exception);
+            } catch (RuntimeException exception) {
+                try { connection.rollback(); } catch (SQLException rollback) { exception.addSuppressed(rollback); }
+                throw exception;
+            }
+        }
+    }
+
+    private SessionUser requireActor(Connection connection, SessionUser actor, String role, boolean lock) throws SQLException {
+        if (actor == null) throw problem("Sign in with an active library operator account.");
+        SessionUser actual = readUser(connection, actor.getId(), lock, true);
+        if (actual == null || !operator(actual.getRole()) || !actual.getRole().equals(actor.getRole())) {
+            throw problem("Your account is inactive or its role has changed. Sign in again.");
+        }
+        if (role != null && !role.equals(actual.getRole())) {
+            throw problem("This action requires a " + (LIBRARIAN.equals(role) ? "librarian" : "library staff") + " account.");
+        }
+        return actual;
+    }
+
+    private static SessionUser readUser(Connection connection, long id, boolean lock, boolean activeOnly) throws SQLException {
+        String sql = "SELECT " + USER_COLUMNS + " FROM users WHERE id=?" + (activeOnly ? " AND active=1" : "") + (lock ? " FOR UPDATE" : "");
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) return null;
+                int year = rows.getInt("year_level");
+                Integer yearLevel = rows.wasNull() ? null : year;
+                return new SessionUser(rows.getLong("id"), rows.getString("username"), rows.getString("full_name"),
+                        rows.getString("role"), rows.getString("email"), rows.getString("course"), yearLevel, rows.getString("department"));
+            }
+        }
+    }
+
+    private static void requireBorrower(Connection connection, long id, boolean lock) throws SQLException {
+        SessionUser user = readUser(connection, id, lock, true);
+        if (user == null || !borrower(user.getRole())) throw problem("Select an active student or faculty borrower.");
+    }
+
+    private static BookState lockBook(Connection connection, long id) throws SQLException {
+        Object[] row = first(query(connection, "SELECT id,total_copies,unavailable_copies,location,location_id,archived "
+                + "FROM books WHERE id=? FOR UPDATE", id));
+        if (row == null) throw problem("The selected book no longer exists. Refresh the catalog.");
+        return new BookState(((Number) row[0]).longValue(), ((Number) row[1]).intValue(),
+                ((Number) row[2]).intValue(), (String) row[3], row[4] == null ? null : ((Number) row[4]).longValue(), truth(row[5]));
+    }
+
+    private static void requireActiveBook(BookState book) throws SQLException {
+        if (book.archived) throw problem("The selected book is archived. Refresh the catalog.");
+    }
+
+    private static long borrowed(Connection connection, long bookId) throws SQLException {
+        return count(connection, "SELECT COALESCE(SUM(quantity),0) FROM loans WHERE book_id=? AND returned_at IS NULL", bookId);
+    }
+
+    private static void requireStock(Connection connection, BookState book, int requested) throws SQLException {
+        long available = (long) book.total - book.unavailable - borrowed(connection, book.id);
+        if (available < requested) throw problem("Only " + Math.max(available, 0) + " copies are currently available.");
+    }
+
+    private static Object[] lockLocation(Connection connection, long id) throws SQLException {
+        Object[] row = first(query(connection, "SELECT cabinet,location,shelf,archived FROM book_locations WHERE id=? FOR UPDATE", id));
+        if (row == null || truth(row[3])) throw problem("Select an active book location.");
+        return row;
+    }
+
+    private static long insertLoan(Connection connection, long actorId, long bookId, long borrowerId,
+            int quantity, LocalDate dueDate) throws SQLException {
+        return insert(connection, "INSERT INTO loans (record_id,user_id,book_id,quantity,borrowed_at,due_at,book_condition,issued_by) "
+                + "VALUES (?,?,?,?,CURRENT_TIMESTAMP,?,'Good',?)", UUID.randomUUID().toString(), borrowerId, bookId, quantity,
+                Timestamp.valueOf(dueDate.atTime(23, 59, 59)), actorId);
+    }
+
+    private static long insertLoan(Connection connection, long actorId, long bookId, long borrowerId,
+            int quantity, LocalDate dueDate, String recordId, Timestamp borrowedAt) throws SQLException {
+        return insert(connection, "INSERT INTO loans (record_id,user_id,book_id,quantity,borrowed_at,due_at,book_condition,issued_by) "
+                + "VALUES (?,?,?,?,?,?,'Good',?)", recordId, borrowerId, bookId, quantity, borrowedAt,
+                Timestamp.valueOf(dueDate.atTime(23, 59, 59)), actorId);
+    }
+
+    private static Timestamp currentTimestamp(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("SELECT CURRENT_TIMESTAMP");
+                ResultSet rows = statement.executeQuery()) {
+            rows.next();
+            return rows.getTimestamp(1);
+        }
+    }
+
+    private static void validateDueDate(Connection connection, LocalDate date) throws SQLException {
+        if (date == null) throw problem("Choose a due date.");
+        Object[] row = first(query(connection, "SELECT CURRENT_DATE"));
+        LocalDate today = ((Date) row[0]).toLocalDate();
+        if (date.isBefore(today)) throw problem("The due date must be today or later.");
+        if (date.getYear() > 9999) throw problem("The due date must be within the year 9999.");
+    }
+
+    private static String loanCondition(String filter) throws SQLException {
+        String value = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
+        if (value.isEmpty() || value.equals("all loans") || value.equals("all loan")) return "";
+        if (value.equals("active loans") || value.equals("active")) return " AND l.returned_at IS NULL";
+        if (value.equals("overdue")) return " AND l.returned_at IS NULL AND l.due_at<CURRENT_TIMESTAMP";
+        if (value.equals("returned")) return " AND l.returned_at IS NOT NULL";
+        throw problem("Choose All loans, Active loans, Overdue, or Returned.");
+    }
+
+    private static BookInput bookInput(String isbn, String title, String author, String category,
+            int total, int unavailable, String location) throws SQLException {
+        if (total < 0 || unavailable < 0 || unavailable > total) {
+            throw problem("Copies must be nonnegative, and unavailable copies cannot exceed total copies.");
+        }
+        return new BookInput(required(isbn, 20, "ISBN"), required(title, 255, "Title"),
+                required(author, 180, "Author"), required(category, 100, "Category"), required(location, 180, "Location"));
+    }
+
+    private static ProfileInput profileInput(String fullName, String email, String course, Integer year, String department) throws SQLException {
+        String address = optional(email, 254, "Email");
+        if (!address.isEmpty() && !address.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw problem("Enter a valid email address, or leave it blank.");
+        if (year != null && (year < 1 || year > 10)) throw problem("Year level must be between 1 and 10, or blank.");
+        return new ProfileInput(required(fullName, 120, "Full name"), address,
+                optional(course, 120, "Course"), year, optional(department, 120, "Department"));
+    }
+
+    private static FilerInput filerInput(String label, String type, String location, String description, String managedBy) throws SQLException {
+        return new FilerInput(required(label, 120, "Cabinet label"), required(type, 120, "Record type"),
+                required(location, 180, "Location"), optional(description, 1000, "Description"), required(managedBy, 120, "Managed by"));
+    }
+
+    private static String locationDisplay(String cabinet, String location, String shelf) throws SQLException {
+        String value = cabinet + " / " + location + " / " + shelf;
+        if (value.length() > 180) throw problem("Cabinet, location, and shelf together must fit within 180 characters for book labels.");
+        return value;
+    }
+
+    private static BigDecimal money(BigDecimal amount) throws SQLException {
+        if (amount == null || amount.signum() <= 0 || amount.compareTo(MAX_MONEY) > 0) {
+            throw problem("Enter an amount greater than zero and no more than 99,999,999.99.");
+        }
+        try { return amount.setScale(2, RoundingMode.UNNECESSARY); }
+        catch (ArithmeticException exception) { throw problem("Amounts can have at most two decimal places."); }
+    }
+
+    private static String required(String value, int max, String label) throws SQLException {
+        String text = optional(value, max, label);
+        if (text.isEmpty()) throw problem(label + " is required.");
+        return text;
+    }
+
+    private static String optional(String value, int max, String label) throws SQLException {
+        String text = value == null ? "" : value.trim();
+        if (text.length() > max) throw problem(label + " cannot exceed " + max + " characters.");
+        if (text.indexOf('\0') >= 0) throw problem(label + " contains an invalid character.");
+        return text;
+    }
+
+    private static String nullable(String value) { return value == null || value.isEmpty() ? null : value; }
+    private static boolean operator(String role) { return LIBRARIAN.equals(role) || STAFF.equals(role); }
+    private static boolean borrower(String role) { return "STUDENT".equals(role) || "FACULTY".equals(role); }
+    private static boolean truth(Object value) { return value instanceof Boolean ? (Boolean) value : value != null && ((Number) value).intValue() != 0; }
+    private static Object[] first(List<Object[]> rows) { return rows.isEmpty() ? null : rows.get(0); }
+
+    private static List<Object[]> query(Connection connection, String sql, Object... parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bind(statement, parameters);
+            try (ResultSet result = statement.executeQuery()) {
+                ResultSetMetaData metadata = result.getMetaData();
+                int columns = metadata.getColumnCount();
+                List<Object[]> rows = new ArrayList<Object[]>();
+                while (result.next()) {
+                    Object[] row = new Object[columns];
+                    for (int index = 0; index < columns; index++) row[index] = result.getObject(index + 1);
+                    rows.add(row);
+                }
+                return rows;
+            }
+        }
+    }
+
+    private static int update(Connection connection, String sql, Object... parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bind(statement, parameters);
+            return statement.executeUpdate();
+        }
+    }
+
+    private static long insert(Connection connection, String sql, Object... parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            bind(statement, parameters);
+            statement.executeUpdate();
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                if (!keys.next()) throw problem("The database did not return the new record ID.");
+                return keys.getLong(1);
+            }
+        }
+    }
+
+    private static long count(Connection connection, String sql, Object... parameters) throws SQLException {
+        Object[] row = first(query(connection, sql, parameters));
+        return row == null || row[0] == null ? 0 : ((Number) row[0]).longValue();
+    }
+
+    private static void bind(PreparedStatement statement, Object[] parameters) throws SQLException {
+        for (int index = 0; index < parameters.length; index++) {
+            Object value = parameters[index];
+            if (value == null) statement.setNull(index + 1, Types.NULL);
+            else statement.setObject(index + 1, value);
+        }
+    }
+
+    private static Integer copyrightYear(Integer year) throws SQLException {
+        if (year != null && (year < 1000 || year > 9999)) {
+            throw problem("Enter a four-digit copyright year (1000–9999), or leave it blank if unknown.");
+        }
+        return year;
+    }
+
+    private static SQLException problem(String text) { return new SQLException(text, "45000"); }
+
+    private static SQLException readable(SQLException exception) {
+        if (exception.getErrorCode() == 1054 && exception.getMessage() != null
+                && exception.getMessage().toLowerCase(Locale.ROOT).contains("copyright_year")) {
+            return new SQLException("The database needs book copyright years. In phpMyAdmin, select your existing database "
+                    + "and import database/upgrade-book-copyright-year.sql, then try again.", "45000", exception);
+        }
+        if (exception.getErrorCode() == 1054 && exception.getMessage() != null
+                && exception.getMessage().toLowerCase(Locale.ROOT).contains("quantity")) {
+            return new SQLException("The database needs borrowing-request quantities. In phpMyAdmin, select your existing database "
+                    + "and import database/upgrade-request-quantity.sql, then try again.", "45000", exception);
+        }
+        if (exception.getErrorCode() == 1054 || exception.getErrorCode() == 1146) {
+            return new SQLException("The database needs the operator update. In phpMyAdmin, select your existing database "
+                    + "and import database/upgrade-operators.sql, then try again.", "45000", exception);
+        }
+        if (exception.getErrorCode() == 1062) {
+            return new SQLException("That username, ISBN, cabinet label, or location already exists. Use a different value.", "45000", exception);
+        }
+        if (exception.getErrorCode() == 1213 || exception.getErrorCode() == 1205) {
+            return new SQLException("Another operator is updating the same records. Refresh and try again.", "45000", exception);
+        }
+        if (exception.getErrorCode() == 1451 || exception.getErrorCode() == 1452) {
+            return new SQLException("A linked record changed or is still in use. Refresh the page and try again.", "45000", exception);
+        }
+        return exception;
+    }
+
+    private interface SqlWork<T> { T run(Connection connection) throws SQLException; }
+
+    private static final class BookState {
+        final long id;
+        final int total;
+        final int unavailable;
+        final String location;
+        final Long locationId;
+        final boolean archived;
+        BookState(long id, int total, int unavailable, String location, Long locationId, boolean archived) {
+            this.id=id; this.total=total; this.unavailable=unavailable; this.location=location; this.locationId=locationId; this.archived=archived;
+        }
+    }
+
+    private static final class BookInput {
+        final String isbn,title,author,category,location;
+        BookInput(String isbn,String title,String author,String category,String location) {
+            this.isbn=isbn; this.title=title; this.author=author; this.category=category; this.location=location;
+        }
+    }
+
+    private static final class ProfileInput {
+        final String name,email,course,department;
+        final Integer year;
+        ProfileInput(String name,String email,String course,Integer year,String department) {
+            this.name=name; this.email=email; this.course=course; this.year=year; this.department=department;
+        }
+    }
+
+    private static final class FilerInput {
+        final String label,recordType,location,description,managedBy;
+        FilerInput(String label,String recordType,String location,String description,String managedBy) {
+            this.label=label; this.recordType=recordType; this.location=location; this.description=description; this.managedBy=managedBy;
+        }
+    }
+}
+

@@ -1,0 +1,81 @@
+SMARTLIB — ENHANCEMENT VERIFICATION
+Verified: 3 December 2026
+
+PASS Ant clean jar; updated dist/SmartLib.jar included.
+PASS strict Java 8 API compilation of application and test sources.
+PASS Java 8 class files, LOGIN entry point and matching Java/form metadata.
+
+CURRENT WORKFLOW AND REGRESSION RESULTS
+BatchBorrowIntegrationTest:
+  BATCH BORROW PASS: 43 checks.
+DamageChargeIntegrationTest:
+  DAMAGE CHARGE PASS: 17 checks.
+RegistrationIntegrationTest:
+  REGISTRATION PASS: 24 checks.
+BookDetailsLayoutTest:
+  BOOK DETAILS LAYOUT PASS: 47 checks.
+BatchBorrowGuiTest:
+  BATCH BORROW GUI PASS: 19 checks; no physical printing submitted.
+CirculationEnhancementGuiTest:
+  CIRCULATION ENHANCEMENT GUI PASS: 23 checks; no printing submitted.
+LibraryPrintTest:
+  LIBRARY PRINT PASS: 92 checks; no physical print job submitted.
+LibraryReportsIntegrationTest:
+  LIBRARY REPORTS PASS: 29 integration checks.
+LibraryReportGuiTest:
+  LIBRARY REPORT GUI PASS: 29 checks; no physical print job submitted.
+OperatorListenerTest:
+  OPERATOR LISTENER PASS: 13 forms; 167 controls agree with designer metadata; 156 buttons each have exactly one direct handler.
+InspectionPaymentPermissionsTest:
+  INSPECTION/PAYMENT PASS: 34 repository checks, including competing returns and mixed-role payments.
+StaffInspectGuiTest:
+  STAFF INSPECT GUI PASS: 18 checks for Good as New/New Damage, quantities, audit, cancellation and stale sessions.
+LibrarianPaymentGuiTest:
+  LIBRARIAN PAYMENT GUI PASS: 17 checks.
+OperatorBookDetailsTest:
+  PASS: 27 operator book-details repository checks
+OperatorBookDetailsGuiTest:
+  PASS: 28 operator book-details GUI checks across librarian and staff
+RepositoryIntegrationTest:
+  PASS: 44 repository/session integration checks
+OperatorRepositoryIntegrationTest:
+  OPERATOR REPOSITORY PASS: 100 checks, including concurrent issue/approval/payments.
+RequestQuantityIntegrationTest:
+  REQUEST QUANTITY PASS: 37 end-to-end repository checks, including competing multi-copy approvals.
+BorrowerBookDetailsTest:
+  PASS: 18 book-details repository checks
+BorrowRequestQuantityGuiTest:
+  PASS: 14 borrower quantity GUI checks across student and faculty
+BorrowerBookDetailsGuiTest:
+  PASS: 26 book-details GUI checks across student and faculty
+GuiSmokeTest:
+  GUI PASS: 84 assertions; both roles, all ten forms, sorted requests/cancellations.
+OperatorGuiTest:
+  OPERATOR GUI PASS: 215 assertions; 13 pages; catalog/issue/return/accounts/requests/locations/fines/payments/filers/profile/password workflows.
+GuiAccountTest:
+  GUI ACCOUNT PASS: 30 assertions; profile saves and password changes for both roles; original profiles/passwords restored.
+
+Coverage includes two-title atomic rollback/stock races, shared checkout IDs and
+date/time, same-borrower approval, immediate login registration and operator-role
+rejection, per-case total damage charge with atomic return/fine audit, staff/lib
+permissions, close label/field gaps and readable fonts, search/refresh, saved records,
+receipt-ledger collection totals, own-only borrower reports, exact-book history,
+saved batch-slip reprints, multipage preview through the final record, dirty/stale
+preview blocking, sign-out, and read-only report operations.
+
+Tests used guarded disposable schemas on an isolated local MariaDB with synthetic
+data and a Linux/Xvfb display. The uploaded smartlib.properties was preserved and
+was not used for validation; the user's computer/database was not accessed.
+Environment: OpenJDK 21 with --release 8 / class version 52, Ant 1.10.15,
+MariaDB 11.8.6 and MySQL Connector/J 8.0.33. Native Windows NetBeans/JDK 8 execution
+and physical printer output were not performed. Preview/Printable rendering and
+printer-independent pagination were verified; real printing uses the installed
+printer and requires the user's system-dialog confirmation.
+
+No SQL schema file was changed. Existing configuration, image assets, loan/fine
+history, chosen quantities, account permissions, and prior features are retained.
+Old test expectations were updated for new return labels and automatic details/
+request/slip windows; the corresponding repository rules remain tested.
+
+Matching test sources are included under test/. Database tests explicitly guard
+their named disposable schemas; do not point test runners at real library records.

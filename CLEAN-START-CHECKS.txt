@@ -1,0 +1,12 @@
+CLEAN START VERIFICATION
+
+The existing complete SmartLib workflows are retained. This update changes project identity, default local configuration packaging, configuration file discovery, and a Windows launch script.
+
+PASS: Ant clean jar; SmartLib.jar is the runnable distribution.
+PASS: strict Java8 API compilation, Java8 bytecode, LOGIN manifest entry.
+PASS: packaged LOGIN starts from an unrelated working directory.
+PASS: 13 configuration scenarios, including compiled classes/JAR from an unrelated folder with conflicting config, explicit path overrides, environment/system precedence, blank user/URL fallback, intentionally blank passwords, missing explicit file errors, working-directory fallback, and a moved JAR with adjacent config.
+PASS: actual JDBC connection from /tmp using the packaged JAR, with database username supplied ONLY by the included configuration file (test URL changed to the isolated local test server33306).
+
+The included root/blank-password connection is a public default LOCAL XAMPP configuration, not a copied private user credential. Runtime database name: smartlib_connected, defaultport3306.
+All operator/borrower behavior from the previous tested version remains unchanged. Its GUI/repository/migration checks are recorded in VERIFICATION.md.

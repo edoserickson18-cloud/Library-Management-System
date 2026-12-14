@@ -1,0 +1,63 @@
+EARLIER VERSION — Current instructions/code: START-HERE.txt and AUTOMATIC-FINE-CODE.txt. The current project has no separate Assess fine button.
+
+EARLIER FLOW REFERENCE — See START-HERE.txt and DIRECT-ASSESS-FINE-CODE.txt for the current immediate assessment flow.
+
+SMARTLIB — INSPECTION, SHORT PRINTS, COPYRIGHT YEAR AND YOUR SIGN-UP JFRAME
+
+UPDATE YOUR WORKING PROJECT
+1. Keep a backup of the old project and your existing MySQL database.
+2. Extract this ZIP into a NEW folder.
+3. Start MySQL. Open phpMyAdmin and click your EXISTING SmartLib database.
+4. Choose Import, select database/upgrade-book-copyright-year.sql from this ZIP,
+   then click Go. Wait for success. Do not delete or recreate the database.
+   This adds one optional copyright-year field and preserves saved records.
+5. Close older SmartLib project copies in NetBeans. Open this NEW SmartLib-Clean-Start
+   folder (display name: FINAL NAJUD NI CHAR). Clean and Build, then Run.
+6. Keep smartlib.properties with your working connection settings.
+
+For a completely fresh database, database/setup-smartlib-connected.sql already
+includes the copyright-year change. Existing installations should use the small
+upgrade file in step 4. Re-importing the upgrade preserves data and saved years.
+
+LIBRARIAN INSPECTION
+Circulation > select a loan > Inspect / return selected.
+- Good as New / No Damage: Return selected loan saves a normal return with no fine.
+- Damaged or Lost: Return selected loan automatically opens a SEPARATE Assess fine
+  popup. The book, borrower and reason are filled in. Enter the TOTAL charge for
+  that loan's whole quantity, then OK.
+- Cancel either popup: nothing is saved. Confirming the assessment saves the
+  return and its fine together. It does not record a payment.
+- Staff cannot assess fines. Existing staff condition reporting and the
+  librarian's separate Assess fine action remain available.
+
+SHORTER PRINTS
+- Borrower's slip: borrower/role, slip number, titles and quantities, borrowing
+  date/time, due date, total copies and signatures.
+- Payment receipt: receipt number, payer, charge/book, amount received, payment
+  date/time, received-by and optional reference.
+- Borrow logs and collection reports use compact entries and useful totals.
+Print preview and Print still include ALL matching saved records, including rows
+outside the visible table. Print requires your printer-dialog confirmation.
+Private borrower reports still include only that signed-in borrower's records.
+Collection totals remain actual receipt-ledger payments, not unpaid fine amounts.
+
+BOOK COPYRIGHT YEAR
+Librarian > Book Catalog > Add book / Edit selected.
+Enter a four-digit Copyright year (1000–9999), or leave blank if unknown.
+The year is saved with the book and appears in Book Details for every role.
+Existing books show Not specified until a year is entered. No year is guessed.
+This is the BOOK'S copyright year, separate from SmartLib's footer notice.
+
+YOUR EXISTING SIGN-UP FRAME
+Login > Register opens your supplied REGISTRATION.java/.form JFrame.
+The original component names and branding are retained. Both password inputs are
+masked, Show password controls both, and Role enables the relevant profile fields.
+Choose Student or Faculty, fill in the profile, password and confirmation, then
+Create account. Successful accounts can sign in immediately without staff activation.
+Login opens in front with the new username filled in; enter the password to sign in.
+Back to sign in cancels without creating an account or closing SmartLib.
+
+CODE AND CHECKS
+See INSPECTION-COPYRIGHT-CODE.txt, INSPECTION-COPYRIGHT-VERIFICATION.txt and
+SIGNUP-FRAME-FIELDS.txt. Complete source and matching NetBeans forms are under src/.
+Earlier feature/code/verification files are retained as historical references.

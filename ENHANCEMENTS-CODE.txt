@@ -1,0 +1,1322 @@
+EARLIER RELEASE REFERENCE — See START-HERE.txt and INSPECTION-COPYRIGHT-CODE.txt for current instructions. This version needs the copyright-year SQL upgrade.
+
+SMARTLIB — CURRENT ENHANCEMENT CODE
+
+The code is ALREADY installed in this ZIP. Open Source Packages > default package
+in NetBeans to read the complete files. Keep every matching .java/.form pair.
+Do not paste duplicate classes/methods into existing handlers.
+
+FEATURE / SOURCE MAP
+- Readable screen fonts and close label/value spacing: SmartLibStyle.java.
+- Copyright and registration entry: LOGIN.java/.form, register1, copyright1.
+- Immediate student/faculty registration: RegistrationDialog.java and
+  RegistrationRepository.java (active=1; no staff activation; no operator signup).
+- Compact selected-book details: BookDetailsDialog.java / OperatorBookDetailsDialog.java.
+- Two-title borrower selection/quantities: StudentDashboard.java/.form,
+  FacultyDashboard.java/.form and BorrowerController.java.
+- Atomic two-title requests: LibraryRepository.requestBooks.
+- Two-title issue and approval: OperatorRepository.issueBooks / approveRequests;
+  LibrarianDashboard.java/.form and BorrowRequest3.java/.form.
+- Saved books first/selected and detail popup: LibrarianDashboard post-save helpers.
+- Good as New / New Damage and circulation search: CirculationDashboard.java/.form,
+  CirculationStaffDashboard.java/.form. The librarian's total damage charge uses
+  OperatorRepository.returnLoanWithDamageCharge in one return/fine transaction.
+- Reprint saved slips/logs: circulation pages, MyLoan1/2.java/.form and details dialogs.
+- Borrow log / reports: borrowingReport1 (librarian), borrowingReport2 (staff).
+- Collections report: collections1 (librarian fines), collections2 (staff fines).
+- Automatic saved payment receipt: FinesPayments.java / FinesAndPayments.java.
+- All report entry points: LibraryPrintActions.java.
+- Live account/ownership checks and actual receipt totals: LibraryReportRepository.java.
+- Frozen report snapshots/filters/UI/preview/printing: LibraryReportData.java,
+  LibraryReportFilter.java, LibraryReportDialog.java, LibraryReportPreview.java,
+  LibraryReportPrintable.java. Print requires the system printer dialog confirmation.
+
+STORED VALUES AND COUNTS
+The UI displays Good as New / No Damage for an undamaged return, and Damaged separately. Existing stored Good / Damaged values
+remain compatible, and historical Lost records remain readable. Damage amounts
+are a librarian-entered TOTAL for the full selected loan quantity. Staff condition
+inspection does not create a fine; a librarian assesses its damage charge separately.
+Collection totals sum fine_payments.amount, never assessed amounts or unpaid fines.
+Borrow counts sum saved loan quantities; requests do not reserve or issue stock.
+Book descriptions/profiles/current stock are current values at report load time.
+Borrow quantities and date/time are saved history. No schema change or new dependency.
+
+The excerpts below are copied from the packaged sources. Supporting private
+helpers remain in the full files. Per-component extracts are in code-by-component/.
+
+==============================================================================
+src/LibraryRepository.java
+==============================================================================
+
+    public long[] requestBooks(SessionUser user, long[] bookIds, int[] quantities) throws SQLException {
+        if (user == null) throw problem("Sign in as an active student or faculty borrower.");
+        final long[] selected = bookIds == null ? null : bookIds.clone();
+        final int[] requested = quantities == null ? null : quantities.clone();
+        if (selected == null || requested == null || selected.length < 1 || selected.length > 2
+                || selected.length != requested.length) {
+            throw problem("Select one or two different books and enter a quantity for each.");
+        }
+        for (int index = 0; index < selected.length; index++) {
+            if (selected[index] < 1 || requested[index] < 1) {
+                throw problem("Choose saved books and positive whole-number quantities.");
+            }
+            if (index > 0 && selected[index] == selected[0]) throw problem("Choose two different books.");
+        }
+        long[] lockingOrder = selected.clone();
+        Arrays.sort(lockingOrder);
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            connection.setAutoCommit(false);
+            try {
+                // Match checkout's book-before-borrower lock order; all books are
+                // locked by ID so reversed selections cannot deadlock each other.
+                for (long bookId : lockingOrder) {
+                    try (PreparedStatement statement = connection.prepareStatement(
+                            "SELECT id FROM books WHERE id=? AND archived=0 FOR UPDATE")) {
+                        statement.setLong(1, bookId);
+                        try (ResultSet rows = statement.executeQuery()) {
+                            if (!rows.next()) throw problem("A selected book is unavailable or archived. Refresh the catalog.");
+                        }
+                    }
+                }
+                SessionUser actual = findUser(connection, user.getId(), true);
+                if (actual == null || !actual.getRole().equals(user.getRole())
+                        || !("STUDENT".equals(actual.getRole()) || "FACULTY".equals(actual.getRole()))) {
+                    throw problem("An active student or faculty account is required. Sign in again.");
+                }
+                for (int index = 0; index < selected.length; index++) {
+                    try (PreparedStatement statement = connection.prepareStatement(
+                            "SELECT id FROM borrow_requests WHERE user_id=? AND book_id=? AND status='PENDING'")) {
+                        statement.setLong(1, user.getId());
+                        statement.setLong(2, selected[index]);
+                        try (ResultSet rows = statement.executeQuery()) {
+                            if (rows.next()) throw problem("You already have a pending request for a selected book. No new requests were saved.");
+                        }
+                    }
+                    try (PreparedStatement statement = connection.prepareStatement(
+                            "SELECT b.total_copies-b.unavailable_copies-COALESCE((SELECT SUM(l.quantity) "
+                            + "FROM loans l WHERE l.book_id=b.id AND l.returned_at IS NULL),0) AS available "
+                            + "FROM books b WHERE b.id=?")) {
+                        statement.setLong(1, selected[index]);
+                        try (ResultSet rows = statement.executeQuery()) {
+                            rows.next();
+                            long available = rows.getLong("available");
+                            if (requested[index] > available) throw problem("Only " + Math.max(available, 0)
+                                    + " copies of a selected book are available. No requests were saved.");
+                        }
+                    }
+                }
+                long[] ids = new long[selected.length];
+                for (int index = 0; index < selected.length; index++) {
+                    try (PreparedStatement statement = connection.prepareStatement(
+                            "INSERT INTO borrow_requests (user_id,book_id,quantity,status) VALUES (?,?,?,'PENDING')",
+                            Statement.RETURN_GENERATED_KEYS)) {
+                        statement.setLong(1, user.getId());
+                        statement.setLong(2, selected[index]);
+                        statement.setInt(3, requested[index]);
+                        statement.executeUpdate();
+                        try (ResultSet keys = statement.getGeneratedKeys()) {
+                            if (!keys.next()) throw problem("The new request ID could not be read.");
+                            ids[index] = keys.getLong(1);
+                        }
+                    }
+                }
+                connection.commit();
+                return ids;
+            } catch (SQLException exception) {
+                rollback(connection, exception);
+                if (exception.getErrorCode() == 1062) throw problem("A selected book already has a pending request. No new requests were saved.");
+                if (exception.getErrorCode() == 1054) throw problem("Import database/upgrade-request-quantity.sql into your SmartLib database, then try again.");
+                throw exception;
+            } catch (RuntimeException exception) {
+                try { connection.rollback(); } catch (SQLException failure) { exception.addSuppressed(failure); }
+                throw exception;
+            }
+        }
+    }
+
+==============================================================================
+src/OperatorRepository.java
+==============================================================================
+
+    public long[] issueBooks(SessionUser actor, long[] bookIds, int[] quantities, long borrowerId,
+            LocalDate dueDate) throws SQLException {
+        final long[] selected = copySelection(bookIds, "books");
+        final int[] requested = quantities == null ? null : quantities.clone();
+        if (requested == null || requested.length != selected.length) throw problem("Enter one quantity for each selected book.");
+        for (int quantity : requested) if (quantity < 1) throw problem("Quantities must be positive whole numbers.");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            long[] sorted = selected.clone();
+            Arrays.sort(sorted);
+            for (long id : sorted) requireActiveBook(lockBook(connection, id));
+            requireBorrower(connection, borrowerId, true);
+            for (int index = 0; index < selected.length; index++) {
+                requireStock(connection, lockBook(connection, selected[index]), requested[index]);
+            }
+            String recordId = UUID.randomUUID().toString();
+            Timestamp borrowedAt = currentTimestamp(connection);
+            long[] ids = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                ids[index] = insertLoan(connection, actor.getId(), selected[index], borrowerId,
+                        requested[index], dueDate, recordId, borrowedAt);
+            }
+            return ids;
+        });
+    }
+
+    public long[] approveRequests(SessionUser actor, long[] requestIds, LocalDate dueDate, String note) throws SQLException {
+        final long[] selected = copySelection(requestIds, "requests");
+        final String reviewNote = optional(note, 255, "Review note");
+        return write(actor, LIBRARIAN, connection -> {
+            validateDueDate(connection, dueDate);
+            long[] bookIds = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                Object[] reference = first(query(connection, "SELECT book_id FROM borrow_requests WHERE id=?", selected[index]));
+                if (reference == null) throw problem("A selected request no longer exists.");
+                bookIds[index] = ((Number) reference[0]).longValue();
+            }
+            if (bookIds.length > 1 && bookIds[0] == bookIds[1]) throw problem("Select requests for two different books.");
+            long[] sortedBooks = bookIds.clone();
+            Arrays.sort(sortedBooks);
+            for (long bookId : sortedBooks) requireActiveBook(lockBook(connection, bookId));
+            long[] sortedRequests = selected.clone();
+            Arrays.sort(sortedRequests);
+            for (long requestId : sortedRequests) query(connection, "SELECT id FROM borrow_requests WHERE id=? FOR UPDATE", requestId);
+            int[] quantities = new int[selected.length];
+            long borrowerId = -1;
+            for (int index = 0; index < selected.length; index++) {
+                Object[] request = first(query(connection,
+                        "SELECT book_id,user_id,status,quantity FROM borrow_requests WHERE id=?", selected[index]));
+                if (request == null || ((Number) request[0]).longValue() != bookIds[index]) throw problem("A selected request changed. Refresh the list.");
+                if (!"PENDING".equals(request[2])) throw problem("All selected requests must still be pending. Nothing was released.");
+                long userId = ((Number) request[1]).longValue();
+                if (borrowerId < 0) borrowerId = userId;
+                else if (borrowerId != userId) throw problem("Select requests belonging to the same borrower.");
+                quantities[index] = ((Number) request[3]).intValue();
+                if (quantities[index] < 1) throw problem("All requested quantities must be positive whole numbers.");
+            }
+            requireBorrower(connection, borrowerId, true);
+            for (int index = 0; index < selected.length; index++) {
+                requireStock(connection, lockBook(connection, bookIds[index]), quantities[index]);
+            }
+            String recordId = UUID.randomUUID().toString();
+            Timestamp borrowedAt = currentTimestamp(connection);
+            long[] loans = new long[selected.length];
+            for (int index = 0; index < selected.length; index++) {
+                loans[index] = insertLoan(connection, actor.getId(), bookIds[index], borrowerId,
+                        quantities[index], dueDate, recordId, borrowedAt);
+                update(connection, "UPDATE borrow_requests SET status='APPROVED',notes=?,reviewed_by=?,"
+                        + "reviewed_at=CURRENT_TIMESTAMP,loan_id=? WHERE id=? AND status='PENDING'",
+                        nullable(reviewNote), actor.getId(), loans[index], selected[index]);
+            }
+            return loans;
+        });
+    }
+
+    public void returnLoanWithDamageCharge(SessionUser actor, long loanId, String condition,
+            BigDecimal damageAmount) throws SQLException {
+        final String entered = required(condition, 120, "Return condition");
+        final String returnedCondition;
+        if ("Good as New / No Damage".equalsIgnoreCase(entered) || "No Damage".equalsIgnoreCase(entered)
+                || "Good as New".equalsIgnoreCase(entered) || "Good".equalsIgnoreCase(entered)) returnedCondition = "Good";
+        else if ("New Damage".equalsIgnoreCase(entered) || "Damaged".equalsIgnoreCase(entered)) returnedCondition = "Damaged";
+        else throw problem("Choose Good as New / No Damage or Damaged.");
+        final BigDecimal charge;
+        if ("Damaged".equals(returnedCondition)) charge = money(damageAmount);
+        else {
+            if (damageAmount != null && damageAmount.signum() != 0) throw problem("Good as New / No Damage returns do not have a damage charge.");
+            charge = null;
+        }
+        write(actor, LIBRARIAN, connection -> {
+            Object[] reference = first(query(connection, "SELECT book_id FROM loans WHERE id=?", loanId));
+            if (reference == null) throw problem("The selected loan no longer exists.");
+            long bookId = ((Number) reference[0]).longValue();
+            BookState book = lockBook(connection, bookId);
+            Object[] loan = first(query(connection,
+                    "SELECT l.book_id,l.quantity,l.returned_at,u.role FROM loans l JOIN users u ON u.id=l.user_id "
+                    + "WHERE l.id=? FOR UPDATE", loanId));
+            if (loan == null || ((Number) loan[0]).longValue() != bookId) throw problem("The loan changed. Refresh the list.");
+            if (!borrower((String) loan[3])) throw problem("Select a student or faculty loan.");
+            if (loan[2] != null) throw problem("This loan has already been returned.");
+            int quantity = ((Number) loan[1]).intValue();
+            long outstanding = borrowed(connection, bookId);
+            long unavailable = book.unavailable + (charge == null ? 0L : quantity);
+            if (unavailable + outstanding - quantity > book.total || unavailable > book.total) {
+                throw problem("The book's inventory is inconsistent. Correct its stock before recording this return.");
+            }
+            update(connection, "UPDATE loans SET returned_at=CURRENT_TIMESTAMP,returned_by=?,book_condition=? "
+                    + "WHERE id=? AND returned_at IS NULL", actor.getId(), returnedCondition, loanId);
+            if (charge != null) {
+                update(connection, "UPDATE books SET unavailable_copies=? WHERE id=?", unavailable, bookId);
+                insert(connection, "INSERT INTO fines (loan_id,reason,amount,assessed_by) VALUES (?,'New Damage',?,?)",
+                        loanId, charge, actor.getId());
+            }
+            return null;
+        });
+    }
+
+==============================================================================
+COMPLETE src/SmartLibStyle.java
+==============================================================================
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.Insets;
+import java.awt.Window;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTable;
+import javax.swing.JTextField;
+import javax.swing.UIManager;
+import javax.swing.border.TitledBorder;
+
+/** Shared readable fonts and a compact label/value layout. */
+public final class SmartLibStyle {
+    private SmartLibStyle() { }
+
+    public static String copyrightText() {
+        return "\u00a9 2026 SmartLib. All rights reserved.";
+    }
+
+    public static void apply(Window window) {
+        // Newly created JOptionPane fields and buttons should use the same readable
+        // defaults as already-created forms. Explicit larger headings stay larger.
+        String[] keys = {"Label.font", "Button.font", "ToggleButton.font", "TextField.font",
+            "PasswordField.font", "TextArea.font", "TextPane.font", "EditorPane.font",
+            "ComboBox.font", "CheckBox.font", "RadioButton.font", "List.font", "Table.font",
+            "TableHeader.font", "OptionPane.font", "OptionPane.messageFont", "OptionPane.buttonFont",
+            "Menu.font", "MenuItem.font", "ToolTip.font", "Panel.font", "TabbedPane.font",
+            "Spinner.font", "TitledBorder.font", "FormattedTextField.font"};
+        for (String key : keys) {
+            Font current = UIManager.getFont(key);
+            UIManager.put(key, new javax.swing.plaf.FontUIResource(Font.SANS_SERIF,
+                    current == null ? Font.PLAIN : current.getStyle(), current == null ? 14 : Math.max(14, current.getSize())));
+        }
+        applyComponent(window);
+    }
+
+    private static void applyComponent(Component component) {
+        Font current = component.getFont();
+        if (current != null) {
+            component.setFont(new Font(Font.SANS_SERIF, current.getStyle(), Math.max(14, current.getSize())));
+        }
+        if (component instanceof javax.swing.JComponent) {
+            javax.swing.border.Border border = ((javax.swing.JComponent) component).getBorder();
+            if (border instanceof TitledBorder) {
+                Font title = ((TitledBorder) border).getTitleFont();
+                ((TitledBorder) border).setTitleFont(new Font(Font.SANS_SERIF, Font.BOLD,
+                        title == null ? 14 : Math.max(14, title.getSize())));
+            }
+        }
+        if (component instanceof JTable) {
+            JTable table = (JTable) component;
+            table.setRowHeight(Math.max(25, table.getFontMetrics(table.getFont()).getHeight() + 8));
+            Font header = table.getTableHeader().getFont();
+            table.getTableHeader().setFont(new Font(Font.SANS_SERIF, Font.BOLD,
+                    header == null ? 14 : Math.max(14, header.getSize())));
+        }
+        if (component instanceof Container) {
+            for (Component child : ((Container) component).getComponents()) applyComponent(child);
+        }
+    }
+
+    public static void addDetail(JPanel panel, String caption, JTextField field, Object value) {
+        JLabel label = new JLabel(caption);
+        label.setLabelFor(field);
+        label.setHorizontalAlignment(JLabel.RIGHT);
+        field.setText(value == null ? "" : value.toString());
+        field.setCaretPosition(0);
+        // Keep read-only detail rows compact even with Nimbus' generous default
+        // text-field padding, leaving room for the borrowing-history table.
+        field.setBorder(javax.swing.BorderFactory.createCompoundBorder(
+                javax.swing.BorderFactory.createLineBorder(new java.awt.Color(185, 192, 202)),
+                javax.swing.BorderFactory.createEmptyBorder(2, 5, 2, 5)));
+        int row = panel.getComponentCount() / 2;
+        GridBagConstraints left = new GridBagConstraints();
+        left.gridx = 0;
+        left.gridy = row;
+        left.anchor = GridBagConstraints.LINE_END;
+        left.insets = new Insets(3, 8, 3, 8);
+        panel.add(label, left);
+        GridBagConstraints right = new GridBagConstraints();
+        right.gridx = 1;
+        right.gridy = row;
+        right.weightx = 1;
+        right.fill = GridBagConstraints.HORIZONTAL;
+        right.insets = new Insets(3, 0, 3, 8);
+        panel.add(field, right);
+    }
+}
+
+
+==============================================================================
+COMPLETE src/RegistrationRepository.java
+==============================================================================
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
+import java.sql.Statement;
+import java.util.Arrays;
+import java.util.Locale;
+
+/** Public registration creates active student/faculty borrower accounts only. */
+public final class RegistrationRepository {
+    public long register(String username, char[] password, String fullName, String role,
+            String email, String course, Integer yearLevel, String department) throws SQLException {
+        final String login = required(username, 64, "Username");
+        if (login.matches("(?s).*\\s.*")) throw invalid("Username cannot contain spaces.");
+        final String name = required(fullName, 120, "Full name");
+        final String accountRole = required(role, 20, "Role").toUpperCase(Locale.ROOT);
+        if (!"STUDENT".equals(accountRole) && !"FACULTY".equals(accountRole)) {
+            throw invalid("Registration is available only to students and faculty.");
+        }
+        final String address = required(email, 254, "Email");
+        if (!address.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw invalid("Enter a valid email address.");
+        final String selectedCourse = "STUDENT".equals(accountRole) ? required(course, 120, "Course") : null;
+        final String selectedDepartment = "FACULTY".equals(accountRole) ? required(department, 120, "Department") : null;
+        if ("STUDENT".equals(accountRole) && (yearLevel == null || yearLevel < 1 || yearLevel > 10)) {
+            throw invalid("Student year level must be between 1 and 10.");
+        }
+        if (password == null || password.length < 8 || password.length > 256) {
+            throw invalid("Password must contain 8 to 256 characters.");
+        }
+        char[] copy = Arrays.copyOf(password, password.length);
+        final String hash;
+        try { hash = PasswordHasher.hash(copy); }
+        finally { Arrays.fill(copy, '\0'); }
+        try (Connection connection = DatabaseConnection.getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "INSERT INTO users (username,password_hash,full_name,role,email,course,year_level,department,active) "
+                        + "VALUES (?,?,?,?,?,?,?,?,1)", Statement.RETURN_GENERATED_KEYS)) {
+            statement.setString(1, login);
+            statement.setString(2, hash);
+            statement.setString(3, name);
+            statement.setString(4, accountRole);
+            statement.setString(5, address);
+            statement.setString(6, selectedCourse);
+            if ("STUDENT".equals(accountRole)) statement.setInt(7, yearLevel);
+            else statement.setNull(7, java.sql.Types.SMALLINT);
+            statement.setString(8, selectedDepartment);
+            statement.executeUpdate();
+            try (ResultSet keys = statement.getGeneratedKeys()) {
+                if (!keys.next()) throw new SQLException("Registration could not return an account ID.");
+                return keys.getLong(1);
+            }
+        } catch (SQLIntegrityConstraintViolationException exception) {
+            if (exception.getErrorCode() == 1062) throw invalid("That username is already registered. Choose another username.");
+            throw exception;
+        } catch (SQLException exception) {
+            if (exception.getErrorCode() == 1062) throw invalid("That username is already registered. Choose another username.");
+            throw exception;
+        }
+    }
+
+    private static String required(String value, int maximum, String caption) throws SQLException {
+        String clean = value == null ? "" : value.trim();
+        if (clean.isEmpty() || clean.length() > maximum || clean.indexOf('\0') >= 0) {
+            throw invalid(caption + " is required and must contain at most " + maximum + " characters.");
+        }
+        return clean;
+    }
+
+    private static SQLException invalid(String message) { return new SQLException(message, "45000"); }
+}
+
+
+==============================================================================
+COMPLETE src/RegistrationDialog.java
+==============================================================================
+
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.Window;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.JTextField;
+import javax.swing.SwingWorker;
+
+/** Student/faculty registration followed by normal sign-in. */
+public final class RegistrationDialog extends JDialog {
+    private final JTextField username = field("registrationUsername");
+    private final JTextField fullName = field("registrationFullName");
+    private final JComboBox<String> role = new JComboBox<String>(new String[] {"STUDENT", "FACULTY"});
+    private final JTextField email = field("registrationEmail");
+    private final JTextField course = field("registrationCourse");
+    private final JTextField year = field("registrationYear");
+    private final JTextField department = field("registrationDepartment");
+    private final JPasswordField password = new JPasswordField(24);
+    private final JPasswordField confirm = new JPasswordField(24);
+    private final JButton register = new JButton("Submit registration");
+    private final JButton cancel = new JButton("Cancel");
+    private boolean saving;
+
+    public RegistrationDialog(Window owner) {
+        super(owner, "Register as student / faculty", ModalityType.APPLICATION_MODAL);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        JPanel content = new JPanel(new BorderLayout(8, 12));
+        content.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        JLabel instruction = new JLabel("Create a student or faculty account, then sign in using your new username.");
+        content.add(instruction, BorderLayout.NORTH);
+        JPanel fields = new JPanel(new GridBagLayout());
+        add(fields, "Username", username);
+        add(fields, "Full name", fullName);
+        role.setName("registrationRole"); add(fields, "Role", role);
+        add(fields, "Email", email);
+        add(fields, "Course (students)", course);
+        add(fields, "Year level (1–10)", year);
+        add(fields, "Department (faculty)", department);
+        password.setName("registrationPassword"); confirm.setName("registrationConfirm");
+        add(fields, "Password (8+ characters)", password);
+        add(fields, "Confirm password", confirm);
+        content.add(fields, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        register.setName("submitRegistration"); register.addActionListener(event -> submit());
+        cancel.addActionListener(event -> dispose()); actions.add(register); actions.add(cancel);
+        content.add(actions, BorderLayout.SOUTH);
+        setContentPane(content); SmartLibStyle.apply(this);
+        role.addActionListener(event -> updateRole()); updateRole();
+        getRootPane().setDefaultButton(register);
+        pack(); setResizable(false); setLocationRelativeTo(owner);
+    }
+
+    private static JTextField field(String name) {
+        JTextField value = new JTextField(24); value.setName(name); return value;
+    }
+
+    private static void add(JPanel panel, String caption, JComponent value) {
+        int row = panel.getComponentCount() / 2;
+        JLabel label = new JLabel(caption); label.setLabelFor(value);
+        GridBagConstraints left = new GridBagConstraints();
+        left.gridx = 0; left.gridy = row; left.anchor = GridBagConstraints.LINE_END; left.insets = new Insets(4, 0, 4, 8);
+        panel.add(label, left);
+        GridBagConstraints right = new GridBagConstraints();
+        right.gridx = 1; right.gridy = row; right.weightx = 1; right.fill = GridBagConstraints.HORIZONTAL; right.insets = new Insets(4, 0, 4, 0);
+        panel.add(value, right);
+    }
+
+    private void updateRole() {
+        boolean student = "STUDENT".equals(role.getSelectedItem());
+        course.setEnabled(!saving && student); year.setEnabled(!saving && student);
+        department.setEnabled(!saving && !student);
+    }
+
+    private void setSaving(boolean value) {
+        saving = value;
+        for (JComponent component : new JComponent[] {username, fullName, role, email, password, confirm, register, cancel}) component.setEnabled(!value);
+        setDefaultCloseOperation(value ? DO_NOTHING_ON_CLOSE : DISPOSE_ON_CLOSE);
+        updateRole();
+    }
+
+    private void submit() {
+        if (saving) return;
+        final char[] secret = password.getPassword();
+        char[] repeated = confirm.getPassword();
+        boolean matches = Arrays.equals(secret, repeated); Arrays.fill(repeated, '\0');
+        if (!matches) {
+            Arrays.fill(secret, '\0'); JOptionPane.showMessageDialog(this, "Passwords do not match."); return;
+        }
+        final String selectedRole = (String) role.getSelectedItem();
+        final Integer selectedYear;
+        try { selectedYear = "STUDENT".equals(selectedRole) ? Integer.valueOf(year.getText().trim()) : null; }
+        catch (NumberFormatException exception) {
+            Arrays.fill(secret, '\0'); JOptionPane.showMessageDialog(this, "Enter a student year level from 1 to 10."); return;
+        }
+        final String login = username.getText(), name = fullName.getText(), address = email.getText(),
+                selectedCourse = course.getText(), selectedDepartment = department.getText();
+        setSaving(true);
+        new SwingWorker<Long, Void>() {
+            @Override protected Long doInBackground() throws Exception {
+                try { return new RegistrationRepository().register(login, secret, name, selectedRole,
+                        address, selectedCourse, selectedYear, selectedDepartment); }
+                finally { Arrays.fill(secret, '\0'); }
+            }
+            @Override protected void done() {
+                if (!isDisplayable()) return;
+                setSaving(false);
+                try {
+                    long id = get(); password.setText(""); confirm.setText("");
+                    JOptionPane.showMessageDialog(RegistrationDialog.this,
+                            "Registration complete. Account ID: " + id + ".\nYou can now sign in with your new username and password.");
+                    dispose();
+                } catch (InterruptedException exception) { Thread.currentThread().interrupt(); }
+                catch (ExecutionException exception) {
+                    JOptionPane.showMessageDialog(RegistrationDialog.this, exception.getCause().getMessage(),
+                            "Registration", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryPrintActions.java
+==============================================================================
+
+import java.awt.Window;
+import javax.swing.SwingUtilities;
+
+/** Shared report entry points. Opening a report never submits a print job. */
+public final class LibraryPrintActions {
+    private LibraryPrintActions() { }
+
+    public static void openBorrowerSlip(Window owner, SessionUser actor, long[] loanIds) {
+        final long[] savedIds = loanIds == null ? null : loanIds.clone();
+        open(owner, actor, LibraryReportDialog.SLIP, savedIds, 0);
+    }
+    public static void openPaymentReceipt(Window owner, SessionUser actor, long receiptId) { open(owner, actor, LibraryReportDialog.RECEIPT, null, receiptId); }
+    public static void openBorrowLog(Window owner, SessionUser actor) { open(owner, actor, LibraryReportDialog.BORROW_LOG, null, 0); }
+    public static void openBookBorrowLog(Window owner, SessionUser actor, long bookId) { open(owner, actor, LibraryReportDialog.BOOK_LOG, null, bookId); }
+    public static void openSavedBorrowerSlip(Window owner, SessionUser actor, long loanId) { open(owner, actor, LibraryReportDialog.SAVED_SLIP, null, loanId); }
+    public static void openCollections(Window owner, SessionUser actor) { open(owner, actor, LibraryReportDialog.COLLECTIONS, null, 0); }
+
+    private static void open(Window owner, SessionUser actor, int kind, long[] ids, long receipt) {
+        Runnable show = () -> {
+            if (actor == null || !AppSession.isCurrent(actor) || owner != null && !owner.isDisplayable()) return;
+            LibraryReportDialog dialog = new LibraryReportDialog(owner, actor, kind, ids, receipt);
+            dialog.setVisible(true); dialog.toFront(); dialog.requestFocus();
+        };
+        if (SwingUtilities.isEventDispatchThread()) show.run(); else SwingUtilities.invokeLater(show);
+    }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportData.java
+==============================================================================
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Immutable text snapshot used by both the screen and every printed page. */
+public final class LibraryReportData {
+    public final String title, filterText, summary;
+    public final LocalDateTime generatedAt;
+    public final List<String> columns, lines;
+    public final List<List<Object>> rows;
+
+    public LibraryReportData(String title, String filterText, String summary, LocalDateTime generatedAt,
+            String[] columns, List<Object[]> rows, List<String> lines) {
+        this.title = title;
+        this.filterText = filterText;
+        this.summary = summary;
+        this.generatedAt = generatedAt;
+        List<String> headings = new ArrayList<String>();
+        Collections.addAll(headings, columns);
+        this.columns = Collections.unmodifiableList(headings);
+        List<List<Object>> frozenRows = new ArrayList<List<Object>>();
+        for (Object[] row : rows) {
+            List<Object> copy = new ArrayList<Object>();
+            Collections.addAll(copy, row);
+            frozenRows.add(Collections.unmodifiableList(copy));
+        }
+        this.rows = Collections.unmodifiableList(frozenRows);
+        this.lines = Collections.unmodifiableList(new ArrayList<String>(lines));
+    }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportFilter.java
+==============================================================================
+
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.Locale;
+
+/** Inclusive dates apply to borrowing time or payment time, depending on the report. */
+public final class LibraryReportFilter {
+    public final String role, status, keyword;
+    public final LocalDate from, to;
+
+    public LibraryReportFilter(String role, String status, String keyword, LocalDate from, LocalDate to) {
+        this.role = choice(role, new String[] {"ALL", "STUDENT", "FACULTY"});
+        this.status = choice(status, new String[] {"ALL", "ACTIVE", "OVERDUE", "RETURNED"});
+        this.keyword = keyword == null ? "" : keyword.trim();
+        if (this.keyword.length() > 255 || this.keyword.indexOf('\0') >= 0) throw new IllegalArgumentException("Search must contain at most 255 valid characters.");
+        if (from != null && (from.getYear() < 1000 || from.getYear() > 9999)
+                || to != null && (to.getYear() < 1000 || to.getYear() > 9999)) throw new IllegalArgumentException("Dates must use years 1000 to 9999.");
+        if (from != null && to != null && from.isAfter(to)) throw new IllegalArgumentException("From date must be on or before To date.");
+        this.from = from; this.to = to;
+    }
+
+    private static String choice(String value, String[] choices) {
+        String normalized = value == null ? "ALL" : value.trim().toUpperCase(Locale.ROOT);
+        if (!Arrays.asList(choices).contains(normalized)) throw new IllegalArgumentException("Choose a valid report filter.");
+        return normalized;
+    }
+
+    public String describe(String dateLabel) {
+        return "Role: " + role + " | Status: " + status + " | " + dateLabel + ": "
+                + (from == null ? "Any" : from) + " through " + (to == null ? "Any" : to)
+                + " (inclusive) | Search: " + (keyword.isEmpty() ? "All" : keyword);
+    }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportRepository.java
+==============================================================================
+
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.Date;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Read-only report queries. Authorization is checked against the live account on every call. */
+public final class LibraryReportRepository {
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final String LOAN_SELECT = "SELECT l.id,l.record_id,l.user_id,l.book_id,u.full_name,u.username,u.role,"
+            + "b.title,b.isbn,b.author,b.category,b.location,l.quantity,l.borrowed_at,l.due_at,l.returned_at,l.book_condition,"
+            + "b.total_copies,GREATEST(b.total_copies-b.unavailable_copies-COALESCE(a.borrowed,0),0) AS available,"
+            + "CASE WHEN l.returned_at IS NOT NULL THEN 'Returned' WHEN l.due_at<CURRENT_TIMESTAMP THEN 'Overdue' ELSE 'Active' END AS status "
+            + "FROM loans l JOIN users u ON u.id=l.user_id JOIN books b ON b.id=l.book_id "
+            + "LEFT JOIN (SELECT book_id,SUM(quantity) AS borrowed FROM loans WHERE returned_at IS NULL GROUP BY book_id) a ON a.book_id=b.id ";
+    private static final String PAYMENT_SELECT = "SELECT p.id,p.fine_id,p.amount,p.reference,p.paid_at,p.recorded_by,op.full_name AS operator_name,"
+            + "f.reason,f.amount AS assessed_amount,f.paid_amount,l.id AS loan_id,l.record_id,l.user_id,l.quantity,l.borrowed_at,"
+            + "u.full_name,u.username,u.role,b.id AS book_id,b.title,b.isbn,b.author,b.category,b.location "
+            + "FROM fine_payments p JOIN fines f ON f.id=p.fine_id JOIN loans l ON l.id=f.loan_id "
+            + "JOIN users u ON u.id=l.user_id JOIN books b ON b.id=l.book_id JOIN users op ON op.id=p.recorded_by ";
+
+    public boolean isActive(SessionUser actor) throws SQLException {
+        try (Connection connection = DatabaseConnection.getConnection()) { authorize(connection, actor, false); return true; }
+    }
+
+    public LibraryReportData borrowLog(SessionUser actor, LibraryReportFilter filter) throws SQLException {
+        return borrowLog(actor, filter, null);
+    }
+
+    public LibraryReportData bookBorrowLog(SessionUser actor, LibraryReportFilter filter, long bookId) throws SQLException {
+        if (bookId < 1) throw new SQLException("Choose a saved book.");
+        return borrowLog(actor, filter, bookId);
+    }
+
+    private LibraryReportData borrowLog(SessionUser actor, LibraryReportFilter filter, Long bookId) throws SQLException {
+        if (filter == null) throw new IllegalArgumentException("Choose report filters.");
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            boolean operator = authorize(connection, actor, false);
+            List<Object> values = new ArrayList<Object>();
+            StringBuilder sql = new StringBuilder(LOAN_SELECT + "WHERE u.role IN ('STUDENT','FACULTY')");
+            if (!operator) { sql.append(" AND l.user_id=?"); values.add(actor.getId()); }
+            if (bookId != null) { sql.append(" AND l.book_id=?"); values.add(bookId); }
+            if (!"ALL".equals(filter.role)) { sql.append(" AND u.role=?"); values.add(filter.role); }
+            if ("RETURNED".equals(filter.status)) sql.append(" AND l.returned_at IS NOT NULL");
+            if ("ACTIVE".equals(filter.status)) sql.append(" AND l.returned_at IS NULL AND l.due_at>=CURRENT_TIMESTAMP");
+            if ("OVERDUE".equals(filter.status)) sql.append(" AND l.returned_at IS NULL AND l.due_at<CURRENT_TIMESTAMP");
+            dates(sql, values, "l.borrowed_at", filter);
+            search(sql, values, filter.keyword, new String[] {"u.full_name", "u.username", "b.title", "b.isbn", "b.author", "b.category", "b.location", "l.record_id"});
+            sql.append(" ORDER BY l.borrowed_at DESC,l.id DESC");
+            return loanData(connection, sql.toString(), values, "Borrow log", filter.describe("Borrowed") + (bookId == null ? "" : " | Book ID: " + bookId));
+        }
+    }
+
+    public LibraryReportData savedBorrowerSlip(SessionUser actor, long loanId) throws SQLException {
+        if (loanId < 1) throw new SQLException("Choose a saved borrowing item.");
+        long[] ids;
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            boolean operator = authorize(connection, actor, false);
+            String record; long user;
+            try (PreparedStatement query = connection.prepareStatement("SELECT record_id,user_id FROM loans WHERE id=?")) {
+                query.setLong(1, loanId);
+                try (ResultSet row = query.executeQuery()) {
+                    if (!row.next() || !operator && row.getLong("user_id") != actor.getId()) throw new SQLException("This borrowing slip is unavailable to this account.");
+                    record = row.getString("record_id"); user = row.getLong("user_id");
+                }
+            }
+            List<Long> found = new ArrayList<Long>();
+            try (PreparedStatement query = connection.prepareStatement("SELECT id FROM loans WHERE user_id=? AND record_id=? ORDER BY id")) {
+                query.setLong(1, user); query.setString(2, record);
+                try (ResultSet rows = query.executeQuery()) { while (rows.next()) found.add(rows.getLong(1)); }
+            }
+            if (found.isEmpty() || found.size() > 2) throw new SQLException("This checkout does not contain one or two printable items.");
+            ids = new long[found.size()]; for (int index = 0; index < ids.length; index++) ids[index] = found.get(index);
+        }
+        return borrowerSlip(actor, ids);
+    }
+
+    public LibraryReportData borrowerSlip(SessionUser actor, long[] loanIds) throws SQLException {
+        if (loanIds == null || loanIds.length < 1 || loanIds.length > 2) throw new SQLException("Choose one or two saved borrowing items.");
+        if (loanIds[0] < 1 || loanIds.length == 2 && (loanIds[1] < 1 || loanIds[0] == loanIds[1])) throw new SQLException("Choose distinct saved borrowing items.");
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            boolean operator = authorize(connection, actor, false);
+            List<Object> values = new ArrayList<Object>();
+            StringBuilder sql = new StringBuilder(LOAN_SELECT + "WHERE l.id IN (?"); values.add(loanIds[0]);
+            if (loanIds.length == 2) { sql.append(",?"); values.add(loanIds[1]); }
+            sql.append(") AND u.role IN ('STUDENT','FACULTY')");
+            if (!operator) { sql.append(" AND l.user_id=?"); values.add(actor.getId()); }
+            sql.append(" ORDER BY l.borrowed_at DESC,l.id DESC");
+            LibraryReportData report = loanData(connection, sql.toString(), values, "Borrower's slip", "Saved borrowing items; print or keep this slip for your records.");
+            if (report.rows.size() != loanIds.length) throw new SQLException("One or more borrowing items are unavailable to this account.");
+            if (report.rows.size() == 2 && (!report.rows.get(0).get(1).equals(report.rows.get(1).get(1))
+                    || !report.rows.get(0).get(3).equals(report.rows.get(1).get(3)))) {
+                throw new SQLException("A borrower's slip must contain items from one borrower and one checkout record.");
+            }
+            return report;
+        }
+    }
+
+    public LibraryReportData collections(SessionUser actor, LibraryReportFilter filter) throws SQLException {
+        if (filter == null) throw new IllegalArgumentException("Choose report filters.");
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            authorize(connection, actor, true);
+            List<Object> values = new ArrayList<Object>();
+            StringBuilder sql = new StringBuilder(PAYMENT_SELECT + "WHERE u.role IN ('STUDENT','FACULTY')");
+            if (!"ALL".equals(filter.role)) { sql.append(" AND u.role=?"); values.add(filter.role); }
+            dates(sql, values, "p.paid_at", filter);
+            search(sql, values, filter.keyword, new String[] {"u.full_name", "u.username", "b.title", "b.isbn", "p.reference", "op.full_name", "l.record_id", "f.reason"});
+            sql.append(" ORDER BY p.paid_at DESC,p.id DESC");
+            return paymentData(connection, sql.toString(), values, "Payment collections", filter.describe("Paid"));
+        }
+    }
+
+    public LibraryReportData paymentReceipt(SessionUser actor, long receiptId) throws SQLException {
+        if (receiptId < 1) throw new SQLException("Choose a saved receipt.");
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            boolean operator = authorize(connection, actor, false);
+            List<Object> values = new ArrayList<Object>(); values.add(receiptId);
+            String sql = PAYMENT_SELECT + "WHERE p.id=?";
+            if (!operator) { sql += " AND l.user_id=?"; values.add(actor.getId()); }
+            LibraryReportData data = paymentData(connection, sql, values, "Payment receipt", "Receipt ID: " + receiptId);
+            if (data.rows.size() != 1) throw new SQLException("This receipt is unavailable to this account.");
+            return data;
+        }
+    }
+
+    private static LibraryReportData loanData(Connection connection, String sql, List<Object> values, String title, String filter) throws SQLException {
+        List<Object[]> rows = new ArrayList<Object[]>();
+        List<String> details = new ArrayList<String>();
+        Map<Long, long[]> borrowerCounts = new LinkedHashMap<Long, long[]>();
+        Map<Long, String> borrowerLabels = new LinkedHashMap<Long, String>();
+        long total = 0, outstanding = 0, student = 0, faculty = 0;
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            bind(query, values);
+            try (ResultSet r = query.executeQuery()) {
+                while (r.next()) {
+                    long id = r.getLong("id"), borrowerId = r.getLong("user_id");
+                    int quantity = r.getInt("quantity");
+                    String role = r.getString("role");
+                    boolean returned = r.getTimestamp("returned_at") != null;
+                    total += quantity; if (!returned) outstanding += quantity;
+                    if ("STUDENT".equals(role)) student += quantity; else faculty += quantity;
+                    long[] counts = borrowerCounts.get(borrowerId);
+                    if (counts == null) { counts = new long[3]; borrowerCounts.put(borrowerId, counts); }
+                    counts[0] += quantity; counts[1] += returned ? 0 : quantity; counts[2]++;
+                    borrowerLabels.put(borrowerId, r.getString("full_name") + " | " + r.getString("username") + " | " + role + " | User ID: " + borrowerId);
+                    rows.add(new Object[] {id, r.getString("record_id"), r.getString("full_name"), r.getString("username"), role,
+                        r.getString("title"), quantity, time(r.getTimestamp("borrowed_at")), time(r.getTimestamp("due_at")),
+                        time(r.getTimestamp("returned_at")), r.getString("status"), r.getString("location")});
+                    details.add("LOAN ITEM " + id + " | Record ID: " + r.getString("record_id"));
+                    details.add("Borrower: " + borrowerLabels.get(borrowerId));
+                    details.add("Book: " + r.getString("title") + " | Book ID: " + r.getLong("book_id"));
+                    details.add("ISBN: " + r.getString("isbn") + " | Author: " + r.getString("author"));
+                    details.add("Category: " + r.getString("category") + " | Cabinet / Location: " + r.getString("location"));
+                    details.add("Copies borrowed: " + quantity + " | Status: " + r.getString("status") + " | Recorded condition: " + condition(r.getString("book_condition")));
+                    details.add("Borrowed: " + time(r.getTimestamp("borrowed_at")) + " | Due: " + time(r.getTimestamp("due_at")) + " | Returned: " + time(r.getTimestamp("returned_at")));
+                    details.add("CURRENT title stock: " + r.getInt("total_copies") + " total copies; " + r.getInt("available") + " available copies.");
+                    details.add("");
+                }
+            }
+        }
+        String summary = "Loan items: " + rows.size() + " | Borrowers: " + borrowerCounts.size() + " | Copies: " + total
+                + " | Student: " + student + " | Faculty: " + faculty + " | Outstanding: " + outstanding;
+        List<String> lines = new ArrayList<String>();
+        lines.add("BORROWER TOTALS");
+        for (Map.Entry<Long, long[]> entry : borrowerCounts.entrySet()) {
+            long[] counts = entry.getValue();
+            lines.add(borrowerLabels.get(entry.getKey()));
+            lines.add("Copies borrowed: " + counts[0] + " | Outstanding: " + counts[1] + " | Loan items: " + counts[2]);
+        }
+        if (rows.isEmpty()) lines.add("No borrowing records match the applied filters.");
+        lines.add(""); lines.add("BORROWING DETAILS");
+        lines.add("Counts sum quantities in matching saved loans, including returned copies; these are not borrowing limits. Pending requests are excluded.");
+        lines.add("Book descriptions, borrower profiles and current stock reflect this report's loading time. Saved quantities and dates are loan history.");
+        lines.add(""); lines.addAll(details);
+        if (title.equals("Borrower's slip")) {
+            lines.add("Borrower signature: __________________________    Library operator: __________________________");
+        }
+        return new LibraryReportData(title, filter, summary, now(connection),
+                new String[] {"Loan ID", "Record ID", "Borrower", "Username", "Role", "Book", "Copies", "Borrowed (date/time)", "Due", "Returned", "Status", "Location"}, rows, lines);
+    }
+
+    private static LibraryReportData paymentData(Connection connection, String sql, List<Object> values, String title, String filter) throws SQLException {
+        List<Object[]> rows = new ArrayList<Object[]>();
+        List<String> lines = new ArrayList<String>();
+        BigDecimal total = BigDecimal.ZERO, students = BigDecimal.ZERO, faculty = BigDecimal.ZERO;
+        lines.add("Received amounts below are saved payment ledger entries. Assessed fines and unpaid balances are not money collected.");
+        lines.add("Older paid totals without receipt ledger entries are not reconstructed or counted."); lines.add("");
+        try (PreparedStatement query = connection.prepareStatement(sql)) {
+            bind(query, values);
+            try (ResultSet r = query.executeQuery()) {
+                while (r.next()) {
+                    BigDecimal amount = r.getBigDecimal("amount");
+                    String role = r.getString("role");
+                    total = total.add(amount);
+                    if ("STUDENT".equals(role)) students = students.add(amount); else faculty = faculty.add(amount);
+                    rows.add(new Object[] {r.getLong("id"), time(r.getTimestamp("paid_at")), r.getString("full_name"),
+                        role, r.getString("title"), r.getString("reason"), amount, r.getString("reference"), r.getString("operator_name"), r.getLong("fine_id")});
+                    lines.add("RECEIPT " + r.getLong("id") + " | Fine ID: " + r.getLong("fine_id"));
+                    lines.add("Payment date/time: " + time(r.getTimestamp("paid_at")) + " | AMOUNT RECEIVED: PHP " + money(amount));
+                    lines.add("Paid by: " + r.getString("full_name") + " | Username: " + r.getString("username") + " | Role: " + role + " | User ID: " + r.getLong("user_id"));
+                    lines.add("Book: " + r.getString("title") + " | ISBN: " + r.getString("isbn") + " | Author: " + r.getString("author"));
+                    lines.add("Category: " + r.getString("category") + " | Location: " + r.getString("location"));
+                    lines.add("Loan ID: " + r.getLong("loan_id") + " | Record ID: " + r.getString("record_id") + " | Copies borrowed: " + r.getInt("quantity"));
+                    lines.add("Borrowed: " + time(r.getTimestamp("borrowed_at")) + " | Charge: " + r.getString("reason"));
+                    lines.add("Reference: " + safe(r.getString("reference")) + " | Received by: " + r.getString("operator_name") + " (User ID " + r.getLong("recorded_by") + ")");
+                    lines.add("CURRENT fine totals: PHP " + money(r.getBigDecimal("assessed_amount")) + " assessed; PHP "
+                            + money(r.getBigDecimal("paid_amount")) + " paid; PHP " + money(r.getBigDecimal("assessed_amount").subtract(r.getBigDecimal("paid_amount"))) + " remaining.");
+                    lines.add("");
+                }
+            }
+        }
+        if (rows.isEmpty()) lines.add("No saved payment receipts match the applied filters.");
+        String summary = "Receipts: " + rows.size() + " | Received: PHP " + money(total) + " | Students: PHP " + money(students) + " | Faculty: PHP " + money(faculty);
+        return new LibraryReportData(title, filter, summary, now(connection),
+                new String[] {"Receipt ID", "Paid (date/time)", "Borrower", "Role", "Book", "Charge", "Received PHP", "Reference", "Received by", "Fine ID"}, rows, lines);
+    }
+
+    private static boolean authorize(Connection connection, SessionUser actor, boolean operatorOnly) throws SQLException {
+        if (actor == null) throw new SQLException("Sign in before opening a report.");
+        try (PreparedStatement query = connection.prepareStatement("SELECT role,active FROM users WHERE id=?")) {
+            query.setLong(1, actor.getId());
+            try (ResultSet result = query.executeQuery()) {
+                if (!result.next() || !result.getBoolean("active") || !actor.getRole().equals(result.getString("role"))) throw new SQLException("This account is no longer active. Sign in again.");
+                String role = result.getString("role");
+                boolean operator = "LIBRARIAN".equals(role) || "STAFF".equals(role);
+                if ((!operator && !"STUDENT".equals(role) && !"FACULTY".equals(role)) || operatorOnly && !operator) throw new SQLException("Only library operators can view collection reports.");
+                return operator;
+            }
+        }
+    }
+
+    private static void dates(StringBuilder sql, List<Object> values, String column, LibraryReportFilter filter) {
+        if (filter.from != null) { sql.append(" AND ").append(column).append(">=?"); values.add(Timestamp.valueOf(filter.from.atStartOfDay())); }
+        if (filter.to != null) { sql.append(" AND DATE(").append(column).append(")<=?"); values.add(Date.valueOf(filter.to)); }
+    }
+    private static void search(StringBuilder sql, List<Object> values, String keyword, String[] fields) {
+        if (keyword.isEmpty()) return;
+        String pattern = "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        sql.append(" AND (");
+        for (int index = 0; index < fields.length; index++) { if (index > 0) sql.append(" OR "); sql.append(fields[index]).append(" LIKE ? ESCAPE '!'"); values.add(pattern); }
+        sql.append(")");
+    }
+    private static void bind(PreparedStatement statement, List<Object> values) throws SQLException {
+        for (int index = 0; index < values.size(); index++) statement.setObject(index + 1, values.get(index));
+    }
+    private static LocalDateTime now(Connection connection) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement("SELECT CURRENT_TIMESTAMP"); ResultSet rows = query.executeQuery()) { rows.next(); return rows.getTimestamp(1).toLocalDateTime(); }
+    }
+    private static String safe(String value) { return value == null || value.isEmpty() ? "Not recorded" : value; }
+    private static String condition(String value) { return "Good".equals(value) ? "Good as New / No Damage" : "Damaged".equals(value) ? "Damaged" : safe(value); }
+    private static String time(Timestamp value) { return value == null ? "Not returned / not recorded" : DATE.format(value.toLocalDateTime()); }
+    private static String money(BigDecimal value) { return value.setScale(2).toPlainString(); }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportDialog.java
+==============================================================================
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Window;
+import java.awt.print.PageFormat;
+import java.awt.print.Paper;
+import java.awt.print.PrinterException;
+import java.awt.print.PrinterJob;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingWorker;
+import javax.swing.Timer;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableModel;
+
+/** Modeless report/dashboard with a frozen, paginated print preview. */
+public final class LibraryReportDialog extends JDialog {
+    public static final int BORROW_LOG = 0, COLLECTIONS = 1, SLIP = 2, RECEIPT = 3, BOOK_LOG = 4, SAVED_SLIP = 5;
+    private final LibraryReportRepository repository = new LibraryReportRepository();
+    private final SessionUser actor;
+    private final int kind;
+    private final long[] loanIds;
+    private final long receiptId;
+    private final JComboBox<String> roleCombo = new JComboBox<String>(new String[] {"ALL", "STUDENT", "FACULTY"});
+    private final JComboBox<String> statusCombo = new JComboBox<String>(new String[] {"ALL", "ACTIVE", "OVERDUE", "RETURNED"});
+    private final JTextField searchField = new JTextField(18), fromDateField = new JTextField(10), toDateField = new JTextField(10);
+    private final JButton applyButton = new JButton("Apply / refresh"), previewButton = new JButton("Print preview"), printButton = new JButton("Print");
+    private final JTable reportTable = new JTable();
+    private final JTextArea detailText = new JTextArea();
+    private final JLabel summaryLabel = new JLabel("Loading report..."), statusLabel = new JLabel("Saved records only; printing requires confirmation.");
+    private LibraryReportData loadedReport;
+    private boolean busy;
+
+    public LibraryReportDialog(Window owner, SessionUser actor, int kind, long[] loanIds, long receiptId) {
+        super(owner, title(kind), ModalityType.MODELESS);
+        this.actor = actor; this.kind = kind; this.loanIds = loanIds == null ? null : loanIds.clone(); this.receiptId = receiptId;
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+        setLayout(new BorderLayout(8, 8));
+        JPanel header = new JPanel(new BorderLayout(5, 5));
+        JLabel title = new JLabel("  " + title(kind)); title.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 21));
+        header.add(title, BorderLayout.NORTH);
+        JPanel filters = new JPanel(new java.awt.GridLayout(2, 1, 0, 2));
+        JPanel scope = new JPanel(new FlowLayout(FlowLayout.LEFT, 7, 5));
+        scope.add(new JLabel("Role")); scope.add(roleCombo);
+        if (kind == BORROW_LOG || kind == BOOK_LOG) { scope.add(new JLabel("Loan status")); scope.add(statusCombo); }
+        scope.add(new JLabel("Search")); scope.add(searchField); filters.add(scope);
+        JPanel dates = new JPanel(new FlowLayout(FlowLayout.LEFT, 7, 5));
+        dates.add(new JLabel(kind == COLLECTIONS ? "Paid from" : "Borrowed from")); dates.add(fromDateField);
+        dates.add(new JLabel("Through")); dates.add(toDateField); dates.add(new JLabel("yyyy-MM-dd, inclusive")); dates.add(applyButton); filters.add(dates);
+        if (kind == BORROW_LOG || kind == BOOK_LOG || kind == COLLECTIONS) header.add(filters, BorderLayout.CENTER);
+        header.add(summaryLabel, BorderLayout.SOUTH); add(header, BorderLayout.NORTH);
+        reportTable.setName("reportTable"); reportTable.setAutoCreateRowSorter(true);
+        reportTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF); reportTable.getTableHeader().setReorderingAllowed(false);
+        detailText.setName("printableDetails"); detailText.setEditable(false); detailText.setLineWrap(true); detailText.setWrapStyleWord(true);
+        JTabbedPane tabs = new JTabbedPane(); tabs.addTab("Saved records", new JScrollPane(reportTable)); tabs.addTab("Full printable details", new JScrollPane(detailText));
+        if (kind == SLIP || kind == SAVED_SLIP || kind == RECEIPT) tabs.setSelectedIndex(1);
+        add(tabs, BorderLayout.CENTER);
+        JPanel bottom = new JPanel(new BorderLayout()); JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        previewButton.setName("previewButton"); printButton.setName("printButton"); applyButton.setName("applyButton");
+        roleCombo.setName("roleCombo"); statusCombo.setName("statusCombo"); searchField.setName("searchField"); fromDateField.setName("fromDateField"); toDateField.setName("toDateField");
+        buttons.add(previewButton); buttons.add(printButton); JButton close = new JButton("Close"); buttons.add(close);
+        bottom.add(buttons, BorderLayout.NORTH); bottom.add(statusLabel, BorderLayout.SOUTH); add(bottom, BorderLayout.SOUTH);
+        if (!operator()) roleCombo.setSelectedItem(actor.getRole());
+        roleCombo.addActionListener(event -> invalidateReport()); statusCombo.addActionListener(event -> invalidateReport());
+        DocumentListener dirty = new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { invalidateReport(); }
+            public void removeUpdate(DocumentEvent e) { invalidateReport(); }
+            public void changedUpdate(DocumentEvent e) { invalidateReport(); }
+        };
+        searchField.getDocument().addDocumentListener(dirty); fromDateField.getDocument().addDocumentListener(dirty); toDateField.getDocument().addDocumentListener(dirty);
+        applyButton.addActionListener(event -> loadReport()); searchField.addActionListener(event -> loadReport());
+        fromDateField.addActionListener(event -> loadReport()); toDateField.addActionListener(event -> loadReport());
+        previewButton.addActionListener(event -> preview()); printButton.addActionListener(event -> printReport(loadedReport)); close.addActionListener(event -> dispose());
+        SmartLibStyle.apply(this);
+        Dimension screen = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
+        setSize(Math.min(1200, screen.width - 60), Math.min(740, screen.height - 80)); setLocationRelativeTo(owner);
+        Timer timer = new Timer(300, event -> {
+            if (!isDisplayable() || !AppSession.isCurrent(actor)) { ((Timer) event.getSource()).stop(); closePreviews(); dispose(); }
+        }); timer.start();
+        javax.swing.SwingUtilities.invokeLater(() -> loadReport());
+    }
+
+    private boolean operator() { return "LIBRARIAN".equals(actor.getRole()) || "STAFF".equals(actor.getRole()); }
+    private boolean current() { return isDisplayable() && AppSession.isCurrent(actor); }
+    private void closePreviews() { for (Window child : getOwnedWindows()) child.dispose(); }
+    private void invalidateReport() {
+        loadedReport = null; closePreviews(); summaryLabel.setText("Apply / refresh to load the selected records.");
+        reportTable.setModel(new DefaultTableModel()); detailText.setText(""); updateControls();
+    }
+    private void updateControls() {
+        boolean ready = current() && !busy;
+        roleCombo.setEnabled(ready && operator()); statusCombo.setEnabled(ready); searchField.setEnabled(ready);
+        fromDateField.setEnabled(ready); toDateField.setEnabled(ready); applyButton.setEnabled(ready);
+        previewButton.setEnabled(ready && loadedReport != null); printButton.setEnabled(ready && loadedReport != null);
+    }
+    private LibraryReportFilter filter() {
+        String from = fromDateField.getText().trim(), to = toDateField.getText().trim();
+        return new LibraryReportFilter((String) roleCombo.getSelectedItem(), (String) statusCombo.getSelectedItem(), searchField.getText(),
+                from.isEmpty() ? null : LocalDate.parse(from), to.isEmpty() ? null : LocalDate.parse(to));
+    }
+    private void loadReport() {
+        if (!current() || busy) return;
+        final LibraryReportFilter filter;
+        try { filter = filter(); }
+        catch (IllegalArgumentException | DateTimeException exception) { invalidateReport(); JOptionPane.showMessageDialog(this, "Enter valid dates as yyyy-MM-dd.\n" + exception.getMessage()); return; }
+        invalidateReport(); busy = true; updateControls(); statusLabel.setText("Loading saved records...");
+        new SwingWorker<LibraryReportData, Void>() {
+            protected LibraryReportData doInBackground() throws Exception {
+                if (kind == COLLECTIONS) return repository.collections(actor, filter);
+                if (kind == SLIP) return repository.borrowerSlip(actor, loanIds);
+                if (kind == RECEIPT) return repository.paymentReceipt(actor, receiptId);
+                if (kind == SAVED_SLIP) return repository.savedBorrowerSlip(actor, receiptId);
+                if (kind == BOOK_LOG) return repository.bookBorrowLog(actor, filter, receiptId);
+                return repository.borrowLog(actor, filter);
+            }
+            protected void done() {
+                if (!current()) return;
+                busy = false;
+                try { showReport(get()); }
+                catch (InterruptedException exception) { Thread.currentThread().interrupt(); invalidateReport(); }
+                catch (ExecutionException exception) { invalidateReport(); failure(exception.getCause()); }
+            }
+        }.execute();
+    }
+    private void showReport(LibraryReportData data) {
+        loadedReport = data; summaryLabel.setText("  " + data.summary);
+        Object[][] rows = new Object[data.rows.size()][];
+        for (int index = 0; index < rows.length; index++) rows[index] = data.rows.get(index).toArray();
+        reportTable.setModel(new DefaultTableModel(rows, data.columns.toArray()) {
+            public boolean isCellEditable(int row, int column) { return false; }
+            public Class<?> getColumnClass(int column) {
+                for (int row = 0; row < getRowCount(); row++) if (getValueAt(row, column) != null) return getValueAt(row, column).getClass();
+                return Object.class;
+            }
+        });
+        for (int column = 0; column < reportTable.getColumnCount(); column++) reportTable.getColumnModel().getColumn(column).setPreferredWidth(column == 0 ? 80 : 180);
+        StringBuilder text = new StringBuilder(data.title + "\nGenerated: " + data.generatedAt + "\n" + data.filterText + "\n" + data.summary + "\n\n");
+        for (String line : data.lines) text.append(line).append('\n');
+        detailText.setText(text.toString()); detailText.setCaretPosition(0);
+        statusLabel.setText("Loaded " + data.generatedAt + ". Preview / print includes all " + data.rows.size() + " matching records.");
+        updateControls(); toFront(); requestFocus();
+    }
+    private void authorized(LibraryReportData expected, Consumer<LibraryReportData> success) {
+        if (!current() || busy || expected == null || loadedReport != expected) return;
+        busy = true; updateControls();
+        new SwingWorker<Boolean, Void>() {
+            protected Boolean doInBackground() throws Exception { return repository.isActive(actor); }
+            protected void done() {
+                if (!current()) return; busy = false; updateControls();
+                try { if (get() && loadedReport == expected) success.accept(expected); }
+                catch (InterruptedException exception) { Thread.currentThread().interrupt(); }
+                catch (ExecutionException exception) { invalidateReport(); failure(exception.getCause()); }
+            }
+        }.execute();
+    }
+    private void preview() {
+        authorized(loadedReport, snapshot -> {
+            try { LibraryReportPreview view = new LibraryReportPreview(this, snapshot, pageFormat(), () -> printReport(snapshot)); view.setVisible(true); view.toFront(); }
+            catch (PrinterException exception) { failure(exception); }
+        });
+    }
+    private void printReport(LibraryReportData expected) {
+        authorized(expected, snapshot -> {
+            final PrinterJob job = PrinterJob.getPrinterJob(); job.setJobName("SmartLib - " + snapshot.title);
+            job.setPrintable(new LibraryReportPrintable(snapshot), pageFormat());
+            if (!job.printDialog() || !current() || loadedReport != snapshot) return;
+            job.setPrintable(new LibraryReportPrintable(snapshot), job.validatePage(pageFormat()));
+            busy = true; updateControls(); statusLabel.setText("Sending report to the selected printer...");
+            new SwingWorker<Void, Void>() {
+                protected Void doInBackground() throws Exception {
+                    repository.isActive(actor);
+                    if (!AppSession.isCurrent(actor)) throw new PrinterException("This login has changed. Sign in again before printing.");
+                    job.print(); return null;
+                }
+                protected void done() {
+                    if (!current()) return; busy = false; updateControls();
+                    try { get(); statusLabel.setText("Report sent to the selected printer."); }
+                    catch (InterruptedException exception) { Thread.currentThread().interrupt(); }
+                    catch (ExecutionException exception) { failure(exception.getCause()); }
+                }
+            }.execute();
+        });
+    }
+    static PageFormat pageFormat() {
+        PageFormat format = new PageFormat(); Paper paper = new Paper(); paper.setSize(595.28, 841.89); paper.setImageableArea(36, 36, 523.28, 769.89); format.setPaper(paper); return format;
+    }
+    private void failure(Throwable exception) {
+        statusLabel.setText("Report unavailable. Refresh after checking your connection or account.");
+        JOptionPane.showMessageDialog(this, "The report could not be completed.\n" + exception.getMessage(), "SmartLib", JOptionPane.ERROR_MESSAGE);
+    }
+    private static String title(int kind) { return kind == COLLECTIONS ? "Payment collections" : kind == RECEIPT ? "Payment receipt" : kind == SLIP || kind == SAVED_SLIP ? "Borrower's slip" : "Borrow log"; }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportPreview.java
+==============================================================================
+
+import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Graphics2D;
+import java.awt.Window;
+import java.awt.image.BufferedImage;
+import java.awt.print.PageFormat;
+import java.awt.print.PrinterException;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+
+/** Preview renders the exact immutable document passed to the print job. */
+public final class LibraryReportPreview extends JDialog {
+    private final LibraryReportPrintable printable;
+    private final PageFormat format;
+    private final int pageCount;
+    private int index;
+    private final JLabel image = new JLabel(), pageLabel = new JLabel();
+    private final JButton previousButton = new JButton("Previous"), nextButton = new JButton("Next");
+
+    public LibraryReportPreview(Window owner, LibraryReportData snapshot, PageFormat format, Runnable printAction) throws PrinterException {
+        super(owner, snapshot.title + " - Print preview", ModalityType.MODELESS);
+        this.printable = new LibraryReportPrintable(snapshot); this.format = format; this.pageCount = printable.getPageCount(format);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE); setLayout(new BorderLayout(8, 8));
+        image.setHorizontalAlignment(JLabel.CENTER); add(new JScrollPane(image), BorderLayout.CENTER);
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.CENTER));
+        previousButton.setName("previousPage"); nextButton.setName("nextPage");
+        previousButton.addActionListener(event -> change(index - 1)); nextButton.addActionListener(event -> change(index + 1));
+        JButton print = new JButton("Print"); print.setName("previewPrint"); print.addActionListener(event -> printAction.run());
+        JButton close = new JButton("Close"); close.addActionListener(event -> dispose());
+        controls.add(previousButton); controls.add(pageLabel); controls.add(nextButton); controls.add(print); controls.add(close); add(controls, BorderLayout.SOUTH);
+        SmartLibStyle.apply(this);
+        Dimension screen = java.awt.Toolkit.getDefaultToolkit().getScreenSize(); setSize(Math.min(760, screen.width - 60), Math.min(740, screen.height - 80)); setLocationRelativeTo(owner); render();
+    }
+    private void change(int next) {
+        if (next < 0 || next >= pageCount) return; index = next;
+        try { render(); }
+        catch (PrinterException exception) { javax.swing.JOptionPane.showMessageDialog(this, exception.getMessage()); }
+    }
+    private void render() throws PrinterException {
+        BufferedImage page = new BufferedImage((int) Math.ceil(format.getWidth()), (int) Math.ceil(format.getHeight()), BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = page.createGraphics();
+        try { graphics.setColor(java.awt.Color.WHITE); graphics.fillRect(0, 0, page.getWidth(), page.getHeight()); printable.print(graphics, format, index); }
+        finally { graphics.dispose(); }
+        image.setIcon(new ImageIcon(page)); pageLabel.setText("Page " + (index + 1) + " of " + pageCount);
+        previousButton.setEnabled(index > 0); nextButton.setEnabled(index + 1 < pageCount);
+    }
+}
+
+
+==============================================================================
+COMPLETE src/LibraryReportPrintable.java
+==============================================================================
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.font.FontRenderContext;
+import java.awt.print.PageFormat;
+import java.awt.print.Printable;
+import java.awt.print.PrinterException;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Paginated literal-text printing; every matching record is printed, not just the visible table. */
+public final class LibraryReportPrintable implements Printable {
+    private static final Font BODY = new Font(Font.SANS_SERIF, Font.PLAIN, 10);
+    private static final Font TITLE = new Font(Font.SANS_SERIF, Font.BOLD, 14);
+    private static final FontRenderContext MEASURE = new FontRenderContext(null, true, true);
+    private static final double LINE = 14;
+    private final LibraryReportData data;
+
+    public LibraryReportPrintable(LibraryReportData data) { this.data = data; }
+
+    public int getPageCount(PageFormat format) throws PrinterException { return pages(format).size(); }
+
+    public List<String> getPageLines(PageFormat format, int index) throws PrinterException {
+        List<List<String>> pages = pages(format);
+        if (index < 0 || index >= pages.size()) return Collections.emptyList();
+        List<String> result = new ArrayList<String>();
+        result.add("SMARTLIB — " + data.title);
+        result.addAll(header(format));
+        result.addAll(pages.get(index));
+        result.add("SmartLib | Page " + (index + 1) + " of " + pages.size());
+        return Collections.unmodifiableList(result);
+    }
+
+    @Override public int print(Graphics graphics, PageFormat format, int index) throws PrinterException {
+        List<List<String>> pages = pages(format);
+        if (index < 0 || index >= pages.size()) return NO_SUCH_PAGE;
+        Graphics2D page = (Graphics2D) graphics.create();
+        try {
+            page.translate(format.getImageableX(), format.getImageableY());
+            page.clip(new java.awt.geom.Rectangle2D.Double(0, 0, format.getImageableWidth(), format.getImageableHeight()));
+            page.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
+            page.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            page.setColor(Color.BLACK);
+            page.setFont(TITLE);
+            double y = 14;
+            for (String title : wrap("SMARTLIB — " + data.title, TITLE, format.getImageableWidth())) {
+                page.drawString(title, 0, (float) y); y += 18;
+            }
+            page.setFont(BODY);
+            for (String line : header(format)) { page.drawString(line, 0, (float) y); y += LINE; }
+            y += 8;
+            for (String line : pages.get(index)) { page.drawString(line, 0, (float) y); y += LINE; }
+            page.draw(new java.awt.geom.Line2D.Double(0, format.getImageableHeight() - 23, format.getImageableWidth(), format.getImageableHeight() - 23));
+            page.drawString("SmartLib | Page " + (index + 1) + " of " + pages.size(), 0, (float) (format.getImageableHeight() - 8));
+            return PAGE_EXISTS;
+        } finally { page.dispose(); }
+    }
+
+    private List<String> header(PageFormat format) throws PrinterException {
+        List<String> lines = new ArrayList<String>();
+        lines.addAll(wrap("Generated: " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(data.generatedAt), BODY, format.getImageableWidth()));
+        lines.addAll(wrap(data.filterText, BODY, format.getImageableWidth()));
+        lines.addAll(wrap(data.summary, BODY, format.getImageableWidth()));
+        return lines;
+    }
+
+    private List<List<String>> pages(PageFormat format) throws PrinterException {
+        double width = format.getImageableWidth(), height = format.getImageableHeight();
+        if (!Double.isFinite(width) || !Double.isFinite(height) || width < 180 || height < 220) throw new PrinterException("Choose a larger printable paper area.");
+        double headerHeight = 14 + wrap("SMARTLIB — " + data.title, TITLE, width).size() * 18 + header(format).size() * LINE + 8;
+        int capacity = (int) Math.floor((height - headerHeight - 30) / LINE);
+        if (capacity < 3) throw new PrinterException("The report header does not fit. Choose larger paper or smaller margins.");
+        List<String> content = new ArrayList<String>();
+        for (String line : data.lines) content.addAll(wrap(line, BODY, width));
+        if (content.isEmpty()) content.add("No matching records.");
+        List<List<String>> pages = new ArrayList<List<String>>();
+        for (int start = 0; start < content.size(); start += capacity) pages.add(Collections.unmodifiableList(new ArrayList<String>(content.subList(start, Math.min(content.size(), start + capacity)))));
+        return pages;
+    }
+
+    private static List<String> wrap(String text, Font font, double width) throws PrinterException {
+        String clean = (text == null ? "" : text).replaceAll("\\s+", " ").replaceAll("[\\p{Cntrl}]", "").trim();
+        List<String> lines = new ArrayList<String>();
+        if (clean.isEmpty()) { lines.add(""); return lines; }
+        int start = 0;
+        while (start < clean.length()) {
+            int end = start, space = -1;
+            while (end < clean.length()) {
+                int next = clean.offsetByCodePoints(end, 1);
+                if (font.getStringBounds(clean.substring(start, next), MEASURE).getWidth() > width) break;
+                if (clean.charAt(end) == ' ') space = end;
+                end = next;
+            }
+            if (end == start) throw new PrinterException("A report character does not fit this printable width.");
+            if (end < clean.length() && space > start) end = space;
+            lines.add(clean.substring(start, end).trim()); start = end;
+            while (start < clean.length() && clean.charAt(start) == ' ') start++;
+        }
+        return lines;
+    }
+}
+

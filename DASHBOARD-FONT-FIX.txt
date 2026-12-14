@@ -1,0 +1,44 @@
+SMARTLIB - DASHBOARD BUTTON FONT FIX
+4 December 2026
+
+WHAT CHANGED
+Only the left dashboard/sidebar button fonts were restored to their original
+NetBeans Designer settings (Tahoma bold, 11-13 pt). This covers Student, Faculty,
+Librarian and Staff screens, including Refresh Data and Sign Out.
+The longer Fines and Payments label in librarian My Account now uses 11 pt,
+matching the same sidebar button on the other librarian screens.
+
+Other labels, headings, tables, fields, action buttons and popup fonts keep their
+previous settings. The automatic damage/loss assessment workflow and all other
+existing features are preserved.
+
+HOW TO RUN
+1. Close running SmartLib windows and older copies of the project in NetBeans.
+2. Extract this ZIP. Open its SmartLib-Automatic-Fine project folder in NetBeans.
+   The project display name remains SmartLib - Automatic Fine.
+3. Keep your working smartlib.properties in that project folder beside build.xml.
+   If your current connection settings differ, copy your working file there.
+4. Right-click that project > Clean and Build, then Run.
+
+DATABASE
+Same database and connection settings. This font update needs NO SQL import or
+schema changes. Do not reset your database for it.
+
+CODE CHANGES
+src/SmartLibStyle.java: preserve the Designer font for buttons in navy sidebar
+panels containing navigation buttons. Other components retain existing styling.
+src/MyAccount3.java and src/MyAccount3.form: Fines and Payments sidebar font11.
+The matching rebuilt dist/SmartLib.jar and libraries are included.
+
+CHECKS
+- Ant clean jar: passed. Strict Java8 compilation: passed.
+- Runtime font inspection: all181 sidebar buttons across23 screens match their
+  Designer fonts, and their full captions fit using the supplied Nimbus layout.
+- Existing book details/layout checks:54 passed, including the other readable
+  fields, labels, table rows, editor fields and newly created popup defaults.
+- All other source/forms, images, tests, database scripts and the supplied working
+  configuration are byte-identical to the previous automatic-fine project.
+- JAR main class LOGIN, Java8 class version52, ZIP integrity: checked.
+
+Checks ran on OpenJDK21 (--release8), Linux/Xvfb and Nimbus. Native Windows/NetBeans
+rendering was not run here. Prior workflow verification notes remain included.

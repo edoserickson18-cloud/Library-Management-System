@@ -1,0 +1,54 @@
+SMARTLIB — INSPECTION / PAYMENT VERIFICATION
+Verified: 27 November 2026
+
+BUILD
+PASS Ant clean jar; dist/SmartLib.jar was rebuilt from the packaged sources.
+PASS strict javac --release 8 compilation of all application/test sources.
+PASS Java 8 bytecode and LOGIN entry point; matching Java/form button metadata.
+
+FOCUSED WORKFLOWS
+PASS InspectionPaymentPermissionsTest: 34 repository checks.
+  Both roles can return Good/Damaged/Lost multi-copy loans and record payments.
+  Tests cover stock, return/payment audits, competing returns/payments, repeated
+  returns, overpayments, and unauthorized/inactive/forged actors. Only librarians
+  assess fines; students/faculty cannot perform either operator write.
+PASS StaffInspectGuiTest: 23 actual GUI checks.
+  Good/Damaged/Lost quantity returns, sorted selected ID, audit/stock effects,
+  read-only returned loans, cancel and changed-login blocking; no staff fine action.
+PASS LibrarianPaymentGuiTest: 17 actual GUI checks.
+  Sorted fine selection, invalid inputs, cancel, partial/final payments, ledger,
+  actual librarian/reference, receipt, paid-fine blocking and changed-login blocking.
+
+REGRESSION SUITES
+PASS OperatorBookDetailsTest: 27 checks.
+PASS OperatorBookDetailsGuiTest: 28 checks.
+PASS RepositoryIntegrationTest: 44 checks.
+PASS OperatorRepositoryIntegrationTest: 100 checks.
+PASS OperatorListenerTest: 13 forms, 157 interactive controls, 147 buttons; each
+  button has exactly one matching named direct action handler.
+PASS RequestQuantityIntegrationTest: 37 checks.
+PASS BorrowerBookDetailsTest: 18 checks.
+PASS BorrowRequestQuantityGuiTest: 14 checks.
+PASS BorrowerBookDetailsGuiTest: 26 checks.
+PASS GuiSmokeTest: 84 checks.
+PASS OperatorGuiTest: 215 checks.
+PASS GuiAccountTest: 30 checks.
+
+PRESERVATION / PACKAGING
+StudentDashboard.java/.form retain their uploaded SHA-256 hashes; the uploaded
+search icon remains present. Database SQL scripts are unchanged by this update.
+Existing book details, own-only borrower history, chosen request quantities,
+inventory rules and earlier librarian/staff functions remain included.
+No new SQL is needed for these role additions. The previous quantity script stays
+included for databases that have not yet received that earlier upgrade.
+
+All runtime tests used guarded disposable schemas on an isolated local MariaDB,
+not the uploaded connection configuration or the user's database. GUI tests used
+synthetic fixtures under Linux/Xvfb. Environment: OpenJDK 21, --release 8, Ant,
+MariaDB 11.8.6, MySQL Connector/J 8.0.33. Native Windows NetBeans/JDK 8 execution
+was not performed. No performance, production deployment or security audit is claimed.
+
+TEST SOURCES
+The matching test/*.java files are included. The new focused tests require the
+disposable database smartlib_inspect_payment_test; never point test runners at real
+library data. See each source guard and use a separate database configuration.

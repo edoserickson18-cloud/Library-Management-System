@@ -1,0 +1,39 @@
+SMARTLIB — COMPLETE DASHBOARD LABELS
+
+SA PINAKASAYON NGA PAG-UPDATE
+1. Extract this ZIP.
+2. Sa imong CURRENT working project, copy/replace ang src folder gamit ang
+   src folder sulod sa SmartLib-Automatic-Fine folder sa extracted ZIP.
+3. Sa NetBeans: right-click your current project > Clean and Build, then Run.
+
+This keeps your current project folder and smartlib.properties in place.
+The complete project and matching rebuilt dist/SmartLib.jar are also included.
+If opening the extracted project separately, use your existing working database
+configuration beside build.xml before signing in.
+
+WHAT WAS FIXED
+- All 23 dashboard top-header labels use the full existing header-panel space.
+- Matching NetBeans .form layouts are updated, so Designer regeneration keeps
+  the correction.
+- Sidebar text and action buttons have room for their full labels in Nimbus
+  and Metal; navigation font sizes and icons are preserved.
+- Borrower accounts, Damage / Loss fines, and Approve and release receive
+  the additional width they need.
+- Staff catalog uses only the button-spacing helper, keeping its prior fonts.
+
+SAME DATABASE
+No SQL import, table/column rename, database reset or new database is required.
+The database scripts, connection code, repositories, accounts, borrowing,
+inspection/fine and payment logic are unchanged. Your uploaded login edits
+are preserved. Keep your current smartlib.properties.
+
+Run the updated source after Clean and Build; running an older project or
+old build folder will still show the old label widths.
+
+VERIFIED
+Ant Clean and Build and strict Java 8 compilation passed. All 27 JFrame layouts
+were checked with Nimbus/Metal at actual 1x/2x graphics scale, including 23
+dashboards and 181 sidebar buttons. All checked labels/actions render complete
+text without ellipsis; navigation font sizes are preserved. Java 8-compatible
+dist/SmartLib.jar is included. Checks ran under Linux/Xvfb; native Windows
+rendering was not available. No database was accessed by these layout checks.

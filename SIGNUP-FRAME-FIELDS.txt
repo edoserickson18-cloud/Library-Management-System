@@ -1,0 +1,25 @@
+SUPPLIED REGISTRATION JFRAME — FIELD MAP
+
+Source: src/REGISTRATION.java and src/REGISTRATION.form
+Entry: LOGIN.register1ActionPerformed -> new REGISTRATION(this)
+Save service: RegistrationRepository.register (Student/Faculty, active immediately)
+
+username3     Username
+username11    Full name
+jComboBox1    Role: Select Role / Student / Faculty
+username13    Email
+username14    Program / course (Student)
+username15    Year level, 1–10 (Student)
+username16    Department (Faculty)
+username17    Password — changed to JPasswordField, preserving its variable name
+username12    Confirm password — changed to JPasswordField, preserving its name
+showpass1     Show/hide both password inputs
+sign00        Create account
+back1         Back to sign in
+copyright1   SmartLib copyright footer
+
+The form no longer contains copied sign-in code or undefined password/register
+variables. Its own named handlers now submit registration and validate confirmation.
+Only Student/Faculty accounts can register; operator accounts use existing management.
+The previous RegistrationDialog class is retained for source compatibility; Login
+now opens your REGISTRATION JFrame.

@@ -1,0 +1,43 @@
+EARLIER VERSION — Current instructions/code: START-HERE.txt and AUTOMATIC-FINE-CODE.txt. The current project has no separate Assess fine button.
+
+SMARTLIB — DIRECT ASSESS FINE, WITHOUT AN EXTRA RETURN CLICK
+
+LIBRARIAN FLOW
+1. Circulation > select a loan > Inspect / return selected.
+2. Choose Damaged or Lost.
+   Assess fine opens IMMEDIATELY. Do not click Return selected loan again and do
+   not click the separate Assess fine toolbar button.
+3. The reason/book/borrower are filled in. Enter the TOTAL amount for that loan's
+   full quantity and press Enter or OK.
+
+If the saved record is already marked Damaged/Lost, including a staff-returned
+record, step1 opens Assess fine directly; the condition Inspector is skipped.
+The fee is still set/confirmed by the librarian. No fixed fee or payment is invented.
+
+CANCEL / NORMAL RETURNS / EXISTING ASSESSMENTS
+- Cancel before confirming a new assessment saves no return or fine.
+- If staff already returned the item, Cancel leaves that return and stock intact.
+- Good as New / No Damage still uses its normal Return button and creates no fine.
+- A standard damage/loss fine already assessed is shown read-only to prevent a
+  second automatic condition charge. The shown amount is the original assessment,
+  not a statement of the remaining balance.
+- If such a fine already exists before the book was returned, the existing amount
+  stays unchanged. A separate explicit Return confirmation completes that return
+  without adding another fine.
+- The manual Assess fine toolbar button remains for other kinds of charges.
+- Only librarians assess fines; staff/student/faculty permissions are preserved.
+
+OPEN THIS VERSION
+1. Extract this ZIP into a NEW folder and close older SmartLib copies in NetBeans.
+2. Keep your existing working database and smartlib.properties.
+3. Open this new SmartLib-Clean-Start project, then Clean and Build > Run.
+   Retained display name: FINAL NAJUD NI CHAR.
+
+This direct-popup fix requires no new SQL. If your earlier copyright-year upgrade
+has not been applied, select your existing database in phpMyAdmin and import the
+included database/upgrade-book-copyright-year.sql once. Do not delete your database.
+Fresh installations can use the complete setup script.
+
+Copyright years, your REGISTRATION JFrame, short printouts, quantities, two-title
+borrowing and payments remain included. See DIRECT-ASSESS-FINE-CODE.txt and
+DIRECT-ASSESS-FINE-VERIFICATION.txt for current code and checks.

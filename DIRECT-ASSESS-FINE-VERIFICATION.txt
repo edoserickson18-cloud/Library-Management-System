@@ -1,0 +1,49 @@
+SMARTLIB — DIRECT ASSESS FINE VERIFICATION
+Verified: 4 December 2026
+
+PASS Ant clean jar, strict Java8 application/test compilation and class52 check.
+PASS unchanged form XML and direct named handlers.
+
+CURRENT FOCUSED / REGRESSION RESULTS
+DirectInspectionAssessmentTest:
+  DIRECT INSPECTION ASSESSMENT PASS: 45 checks.
+DirectInspectionGuiTest:
+  DIRECT INSPECTION GUI PASS: 29 checks; no printing submitted.
+InspectionFinePopupGuiTest:
+  INSPECTION FINE POPUP GUI PASS: 27 checks; no printing submitted.
+CirculationEnhancementGuiTest:
+  CIRCULATION ENHANCEMENT GUI PASS: 24 checks; no printing submitted.
+LostInspectionChargeTest:
+  LOST INSPECTION CHARGE PASS: 22 checks.
+DamageChargeIntegrationTest:
+  DAMAGE CHARGE PASS: 17 checks.
+OperatorListenerTest:
+  OPERATOR LISTENER PASS: 13 forms; 167 controls agree with designer metadata; 156 buttons each have exactly one direct handler.
+InspectionPaymentPermissionsTest:
+  INSPECTION/PAYMENT PASS: 34 repository checks, including competing returns and mixed-role payments.
+StaffInspectGuiTest:
+  STAFF INSPECT GUI PASS: 18 checks for Good as New / No Damage, and Damaged, quantities, audit, cancellation and stale sessions.
+OperatorRepositoryIntegrationTest:
+  OPERATOR REPOSITORY PASS: 100 checks, including concurrent issue/approval/payments.
+OperatorGuiTest:
+  OPERATOR GUI PASS: 215 assertions; 13 pages; catalog/issue/return/accounts/requests/locations/fines/payments/filers/profile/password workflows.
+
+Actual GUI checks select Damaged/Lost and await Assess fine without clicking Return
+again; Enter in the amount field confirms the assessment. Saved staff-returned
+conditions bypass the Inspector. Cancellation, sorted IDs, current-state refresh,
+stale sessions, healthy returns and already-assessed cases are covered.
+Backend tests cover quantities, audits, completed staff returns, preserved stock,
+live roles, invalid amounts, duplicate/manual/automatic assessment races and
+concurrent staff returns. No inspection action invents a payment receipt.
+
+Only CirculationDashboard.java and OperatorRepository.java changed in production.
+All other uploaded source/form/assets, schema scripts and connection settings
+were byte-preserved. Copyright/signup/print features remain as supplied.
+Unrelated suites were not repeated for this focused fix; earlier full reports
+remain included as historical baselines.
+
+Tests used guarded disposable local schemas, not the uploaded connection file or
+the user's database. Environment: OpenJDK21/--release8, Ant, MariaDB11.8.6,
+Connector/J8.0.33, Linux/Xvfb. Native Windows NetBeans/JDK8 and physical printing
+were not performed. No new SQL schema is required for this direct-popup change.
+Matching test sources are under test/. Never run them against real library data.

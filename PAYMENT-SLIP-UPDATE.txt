@@ -1,0 +1,60 @@
+SMARTLIB - PAYMENT SLIP UPDATE
+6 December 2026
+
+HOW TO PRINT A SAVED PAYMENT
+1. Open Librarian > Fines and Payments > Collections / print.
+2. In Saved records, select the payment row you want.
+3. Click Print payment slip. Its Payment receipt window opens.
+4. Click Print preview to check the slip, or Print to choose your printer.
+   The printer dialog lets you confirm the printer and copies before printing.
+
+The same selected-payment action is available to authorized library staff.
+Newly recorded payments still open their receipt automatically after saving.
+The payment slip contains its saved receipt number, payment date/time, payer,
+book/charge, amount received, cashier, optional reference and current balance.
+It works for fully paid fines and for each saved partial payment. A partial
+payment slip shows the amount actually received for that particular payment.
+The current remaining balance is labeled as current when reprinting older slips.
+Print collections and Preview collections continue to include all matched rows.
+
+OPEN THE UPDATED PROJECT
+- Close all running SmartLib windows first.
+- Extract this ZIP, then open its SmartLib-Automatic-Fine folder in NetBeans.
+- Keep your working smartlib.properties beside build.xml. If your connection
+  settings differ from this supplied copy, copy your working file there.
+- Right-click the project > Clean and Build, then Run.
+- The NetBeans display name remains SmartLib - Automatic Fine.
+
+DATABASE AND EXISTING FEATURES
+No SQL import or database reset is needed. Existing payment records are reused.
+This action reads a saved receipt; it does not create another payment or fine.
+The supplied database configuration and all SQL scripts are unchanged.
+The original sidebar fonts, automatic Damaged/Lost fine workflow, registration,
+copyright year, borrowing and existing reports remain included.
+
+CODE
+src/LibraryReportDialog.java: paymentSlipButton and openSelectedPaymentSlip().
+The selected visible table row is converted to the underlying model row before
+reading its Receipt ID. The existing openPaymentReceipt()/paymentReceipt() path
+loads that exact saved payment with live account authorization.
+The collection action is disabled while loading, without a selection, after a
+filter change, or after sign-out. Receipts keep their existing preview/Print flow.
+LibraryReportDialog is written in Java; its new button has no separate .form.
+
+VERIFICATION
+Ant clean jar and strict Java8 compilation passed.
+- LIBRARY REPORT GUI PASS: 44 checks; no physical print job submitted.
+- LIBRARY REPORTS PASS: 33 integration checks.
+- LIBRARY PRINT PASS: 92 checks; no physical print job submitted.
+- LIBRARIAN PAYMENT GUI PASS: 17 checks.
+
+The GUI checks include sorted-row selection, partial student payments, fully paid
+faculty fines, staff access, one-payment/one-page preview, selection/filter state,
+sign-out and unchanged payment/loan records. Tests used synthetic data in isolated
+disposable schemas; the supplied working connection file was not modified.
+
+Only LibraryReportDialog.java, its GUI regression test and this release's notes
+changed from the uploaded source. The rebuilt JAR and libraries are included.
+ZIP integrity, matching JAR/source, Java8 class version52 and LOGIN main checked.
+Checks ran on OpenJDK21 (--release8), MariaDB, Linux/Xvfb and Nimbus. No physical
+printer job was submitted; native Windows printing was not performed here.

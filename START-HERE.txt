@@ -1,0 +1,106 @@
+SMARTLIB - PAYMENT SLIP UPDATE
+6 December 2026
+
+HOW TO PRINT A SAVED PAYMENT
+1. Open Librarian > Fines and Payments > Collections / print.
+2. In Saved records, select the payment row you want.
+3. Click Print payment slip. Its Payment receipt window opens.
+4. Click Print preview to check the slip, or Print to choose your printer.
+   The printer dialog lets you confirm the printer and copies before printing.
+
+The same selected-payment action is available to authorized library staff.
+Newly recorded payments still open their receipt automatically after saving.
+The payment slip contains its saved receipt number, payment date/time, payer,
+book/charge, amount received, cashier, optional reference and current balance.
+It works for fully paid fines and for each saved partial payment. A partial
+payment slip shows the amount actually received for that particular payment.
+The current remaining balance is labeled as current when reprinting older slips.
+Print collections and Preview collections continue to include all matched rows.
+
+OPEN THE UPDATED PROJECT
+- Close all running SmartLib windows first.
+- Extract this ZIP, then open its SmartLib-Automatic-Fine folder in NetBeans.
+- Keep your working smartlib.properties beside build.xml. If your connection
+  settings differ from this supplied copy, copy your working file there.
+- Right-click the project > Clean and Build, then Run.
+- The NetBeans display name remains SmartLib - Automatic Fine.
+
+DATABASE AND EXISTING FEATURES
+No SQL import or database reset is needed. Existing payment records are reused.
+This action reads a saved receipt; it does not create another payment or fine.
+The supplied database configuration and all SQL scripts are unchanged.
+The original sidebar fonts, automatic Damaged/Lost fine workflow, registration,
+copyright year, borrowing and existing reports remain included.
+
+
+For code and validation, read PAYMENT-SLIP-UPDATE.txt.
+
+Earlier release instructions follow.
+
+SMARTLIB - DASHBOARD BUTTON FONT FIX
+4 December 2026
+
+WHAT CHANGED
+Only the left dashboard/sidebar button fonts were restored to their original
+NetBeans Designer settings (Tahoma bold, 11-13 pt). This covers Student, Faculty,
+Librarian and Staff screens, including Refresh Data and Sign Out.
+The longer Fines and Payments label in librarian My Account now uses 11 pt,
+matching the same sidebar button on the other librarian screens.
+
+Other labels, headings, tables, fields, action buttons and popup fonts keep their
+previous settings. The automatic damage/loss assessment workflow and all other
+existing features are preserved.
+
+HOW TO RUN
+1. Close running SmartLib windows and older copies of the project in NetBeans.
+2. Extract this ZIP. Open its SmartLib-Automatic-Fine project folder in NetBeans.
+   The project display name remains SmartLib - Automatic Fine.
+3. Keep your working smartlib.properties in that project folder beside build.xml.
+   If your current connection settings differ, copy your working file there.
+4. Right-click that project > Clean and Build, then Run.
+
+DATABASE
+Same database and connection settings. This font update needs NO SQL import or
+schema changes. Do not reset your database for it.
+
+Earlier automatic-fine workflow instructions follow.
+
+SMARTLIB - AUTOMATIC FINE (NO SEPARATE ASSESS BUTTON)
+
+OPEN THE CORRECT VERSION
+1. Close ALL running SmartLib windows and close older project copies in NetBeans.
+2. Extract this ZIP into a NEW folder.
+3. File > Open Project > select the SmartLib-Automatic-Fine folder.
+   Its distinct NetBeans project name is: SmartLib - Automatic Fine
+4. Right-click THAT project > Clean and Build > Run.
+5. Go to Librarian > Circulation.
+   The updated screen has Refresh and Inspect / return selected.
+   There is NO separate Assess fine toolbar button.
+
+DIRECT FLOW
+- Select a loan row first, then click Inspect / return selected.
+- If its saved condition is Damaged/Lost, including a Returned record, Assess fine
+  opens directly. There is no extra Return or Assess button click.
+- For a pending normal loan, choose Damaged/Lost in the Inspector. The Inspector
+  closes and Assess fine opens immediately, without clicking Return again.
+- Enter the TOTAL charge and press Enter or OK. The reason/book/borrower are filled.
+- Good as New / No Damage uses its normal return action and creates no damage fine.
+
+EXISTING FINES / CANCEL
+An existing standard damage/loss assessment is displayed instead of charging again.
+The shown amount is its original assessment, not a statement of remaining balance.
+If a charge exists before the loan was returned, an explicit return-only action
+can complete that return without creating another fine.
+Cancel saves nothing new. A staff-completed return keeps its date, staff author
+and stock unchanged when the librarian later assesses its fine.
+Payments remain separate under Fines and payments; no receipt/payment is invented.
+
+DATABASE AND EARLIER FEATURES
+Keep your working MySQL database and smartlib.properties. This toolbar/direct-popup
+update needs NO additional SQL. If you never applied the earlier copyright-year
+upgrade, import database/upgrade-book-copyright-year.sql into your selected existing
+database once. Do not delete your database. Fresh setup script is also included.
+Your REGISTRATION JFrame, book copyright years, short printouts and two-title
+borrowing remain included.
+
+See AUTOMATIC-FINE-CODE.txt and AUTOMATIC-FINE-VERIFICATION.txt.

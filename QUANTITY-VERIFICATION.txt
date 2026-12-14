@@ -1,0 +1,46 @@
+HISTORICAL BASELINE: Current combined checks are in OPERATOR-DETAILS-VERIFICATION.txt.
+
+SMARTLIB QUANTITY UPDATE — VERIFIED 26 NOVEMBER 2026
+
+PASS clean Ant jar build from current combined source; dist/SmartLib.jar rebuilt.
+PASS strict Java 8 API compilation and Java 8 bytecode.
+PASS RepositoryIntegrationTest: 44 repository/session checks.
+PASS OperatorRepositoryIntegrationTest: 100 checks, including quantity approval,
+     exact stock, changed stock rollback and competing multi-copy approvals.
+PASS OperatorListenerTest: 13 forms, 153 controls matching NetBeans metadata,
+     143 buttons with exactly one direct handler each.
+PASS RequestQuantityIntegrationTest: 37 end-to-end quantity checks.
+PASS BorrowerBookDetailsTest: 18 own-history/details/privacy/stock checks.
+PASS BorrowRequestQuantityGuiTest: 14 actual student/faculty quantity GUI checks:
+     default 1, cancel without write, zero/fractional/excess rejection, chosen
+     three-copy persistence after sorting, and visible read-only request quantity.
+PASS BorrowerBookDetailsGuiTest: 26 checks across both roles, including adapting
+     request submission to the new quantity prompt while preserving View Details.
+PASS GuiSmokeTest: 84 assertions across all ten borrower forms.
+PASS OperatorGuiTest: 211 assertions across 13 operator forms, including quantity
+     displayed to the librarian and a two-copy request released as exactly two.
+PASS GuiAccountTest: 30 profile/password assertions across both borrower roles.
+PASS migration: 31 actual legacy/fresh/repeated-import/data-preservation checks.
+PASS SQL version guard: 8 simulated version-predicate cases.
+PASS independent transaction/session/stock review; no critical issues found.
+
+Validation used isolated task-owned MariaDB schemas on local port 33306 and
+synthetic fixtures. No user's database was connected to or modified by this task.
+Server: MariaDB 11.8.6; runtime: Linux/Xvfb, OpenJDK 21; bundled Connector/J8.0.33
+and AbsoluteLayout. Java 8 API/bytecode compatibility passed; no native Windows,
+NetBeans GUI, JDK8 runtime or Oracle MySQL server-version execution is claimed.
+Font-cache/compiler source-target warnings were nonfatal.
+
+The requested quantity is persisted before approval. Pending requests do not
+reserve stock. Approval re-reads the stored quantity and checks full stock under
+book/request locks; failures do not create a partial loan or approve the request.
+Existing requests receive quantity 1; repeating the SQL upgrade preserves chosen
+quantities and all prior user/book/loan/fine/payment/location/cabinet fields.
+CHECK is enforced where supported; Java validation also enforces positive counts.
+
+Earlier instructor changes were carried forward because upload(5) still contained
+older source; its new NetBeans project name and connection settings were retained.
+Only librarians assess fines; staff payment recording remains. Borrower catalogs
+keep four visible columns plus View details and own selected-title borrow logs.
+
+Raw logs and representative synthetic screenshots: verification/quantity-update/.

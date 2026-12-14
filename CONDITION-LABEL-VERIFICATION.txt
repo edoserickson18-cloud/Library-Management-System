@@ -1,0 +1,15 @@
+CONDITION LABEL CORRECTION — VERIFIED 3 DECEMBER 2026
+
+PASS Ant clean jar and strict Java 8 API compilation.
+PASS updated distribution JAR entry point / class version 52.
+Focused current-source checks (isolated test databases and Linux/Xvfb):
+DAMAGE CHARGE PASS: 17 checks.
+LIBRARY REPORTS PASS: 29 integration checks.
+CIRCULATION ENHANCEMENT GUI PASS: 23 checks; no printing submitted.
+STAFF INSPECT GUI PASS: 18 checks for Good as New / No Damage, and Damaged, quantities, audit, cancellation and stale sessions.
+
+The combined Good as New / No Damage label saves canonical Good and no fine.
+Damaged remains a separate choice with the existing role/charge checks.
+No production database or physical printer was accessed. Historical full-feature
+reports are preserved from the previous release; unrelated suites were not repeated
+for this wording correction. Native Windows execution was not performed.

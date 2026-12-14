@@ -1,0 +1,31 @@
+SMARTLIB — STAFF INSPECT / LIBRARIAN RECORD PAYMENT
+
+STAFF: CIRCULATION
+New button inspectStaff1 opens the selected loan's saved ID, book, borrower,
+quantity, dates, condition and status. Unreturned loans offer Good/Damaged/Lost.
+Return selected loan records the whole-loan return and returned_by staff ID.
+Good restores the returned quantity to availability. Damaged/Lost adds the
+returned quantity to out-of-service copies; they do not become available.
+A second return is rejected. Close/cancel makes no database change. Already
+returned loans are shown read-only. Replaced logins cannot confirm old dialogs.
+This action does not create a fine; librarians assess any charge separately.
+
+LIBRARIAN: FINES AND PAYMENTS
+New button recordPayment1 reads the selected fine's ID after table sorting.
+The dialog shows borrower/book/remaining balance. Positive cent-precision amounts
+within the remaining balance can be entered with an optional receipt reference.
+The saved payment ledger records amount, reference, time and the librarian's ID.
+The fine's paid total updates in the same transaction; overpayments are rejected.
+The receipt ID is displayed and the table reloads. Cancel makes no payment.
+
+AUTHORIZATION
+Both active operator roles can return loans and record payments. The live role
+checks still reject students, faculty, anonymous/forged/inactive operator identities.
+Only LIBRARIAN can assess fines; STAFF fine-assessment controls remain absent.
+This extends access without removing the existing librarian return/staff payment.
+
+DATA / COMPATIBILITY
+No SQL schema change is required for these additions. Existing returned_by and
+fine_payments.recorded_by fields store the acting operator. Earlier quantities,
+View details, stock/availability rules and history are preserved. Your uploaded
+StudentDashboard.java/.form and icon asset are preserved unchanged.

@@ -1,0 +1,33 @@
+SMARTLIB PRIMARY-KEY NAME FIX — VERIFIED
+
+Reproduced the uploaded application's Unknown column id SELECT error against an isolated database with renamed PK columns.
+Updated application authenticates all four saved demo roles on that database.
+
+Build: Ant clean jar PASS; complete Java 8 compatibility compile PASS.
+Schema-aware integration: 69 checks each on original-id, all-eight-renamed, and mixed primary-key schemas (207 checks).
+Legacy baseline integration: borrower/session44, operator100, reports33, direct inspection45, registration24 (246 checks).
+Total workflow checks: 453, plus login/metadata probes.
+
+Covered login/stable selected-record IDs; quantities/batch requests and approval;
+issue/stock locking; return/inspection fine deduplication; partial/full payments;
+exact saved receipt/reprint data; profiles/passwords/registration/deactivation;
+book/copyright edits; locations/filing cabinets; scoped borrowing/payment reports.
+Tests use disposable local MariaDB schemas; the user's live MySQL was not accessed.
+
+Application reads actual single-column PRIMARY KEY metadata for the eight existing
+SmartLib tables. Explicit SQL templates preserve foreign-key names, values,
+parameters and named result aliases. No application ALTER/RENAME/setup migration.
+No source .form, GUI styling, configuration, SQL setup or asset changes.
+
+Scope: PK COLUMN names only. Table and foreign-key column names remain original.
+Keep existing numeric AUTO_INCREMENT primary keys and FK relationships.
+No SQL import is required for this fix. See PRIMARY-KEY-FIX-START-HERE.txt.
+
+Changed source files:
+ src/DatabaseSchema.java (new)
+ src/LibraryRepository.java
+ src/OperatorRepository.java
+ src/LibraryReportRepository.java
+ src/TestConnection.java
+
+New test: test/PrimaryKeyNamesIntegrationTest.java
